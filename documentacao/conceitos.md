@@ -11,7 +11,7 @@ use a [pinagem](pinagem.md); para o formato dos pacotes, use [protocolos](protoc
 | Termo | Significado neste projeto |
 |---|---|
 | **UART** (*Universal Asynchronous Receiver/Transmitter*) | Comunicação serial entre o mestre e cada satélite. Cada enlace tem TX e RX, permitindo telemetria em um sentido e confirmações, comandos e respostas no outro. |
-| **Baud / 8N1** | Baud indica a taxa de símbolos da porta serial; aqui, 1.000.000 baud. `8N1` significa oito bits de dados, sem bit de paridade e um bit de parada. As duas pontas devem usar a mesma configuração. |
+| **Baud / 8N1** | Baud indica a taxa de símbolos da porta serial; aqui, 500.000 baud. `8N1` significa oito bits de dados, sem bit de paridade e um bit de parada. As duas pontas devem usar a mesma configuração. |
 | **ACK** (*acknowledgment*, confirmação) | Resposta de recebimento. O ACK da telemetria devolve sequência e tempo do mestre; ele confirma o quadro recebido, não que um comando demorado terminou. |
 | **CRC** (*cyclic redundancy check*) | Valor calculado sobre os bytes de um quadro para detectar corrupção na transmissão. Telemetria e ACK usam CRC-16; comandos e OTA de satélites usam CRC-32. CRC não autentica a origem. |
 | **Timeout / prazo esgotado** | Tempo máximo de espera por resposta ou avanço. Ao vencer, a operação informa falha ou tenta recuperar conforme seu contrato; não se presume sucesso. |

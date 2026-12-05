@@ -16,4 +16,5 @@ struct ObservadorUploadGoogle {
 esp_err_t upload_google_enviar(const char* caminho, const char* nome,
                               uint32_t indice, uint32_t quantidade,
                               uint32_t* tamanho_enviado,
+                              bool& csv_invalido,
                               const ObservadorUploadGoogle& observador);

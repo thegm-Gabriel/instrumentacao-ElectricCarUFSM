@@ -17,6 +17,8 @@ enum class ModuloSupervisionado : uint8_t {
     Ota,
     PipelineOta,
     InicializacaoRegistroSd,
+    InicializacaoEnlace,
+    ControleVeiculo,
     Quantidade,
 };
 

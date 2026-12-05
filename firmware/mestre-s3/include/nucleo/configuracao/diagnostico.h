@@ -9,6 +9,7 @@ namespace configuracao {
 // Cadência das duas tarefas e margem de atraso da telemetria.
 constexpr uint32_t INTERVALO_DIAGNOSTICO_MS        = 1000;
 constexpr uint32_t INTERVALO_SUPERVISAO_MS         = 1000;
+constexpr uint32_t PRAZO_SUPERVISAO_CONTROLE_MS     = 1000;
 constexpr uint32_t MARGEM_SUPERVISAO_TELEMETRIA_MS = 5000;
 
 // RAM interna

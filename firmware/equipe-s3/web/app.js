@@ -84,7 +84,7 @@
     notice.dataset.tone=kind;
     set('remote-state',text);
   }
-  const state = { tab: 'telemetria', range: 30, signal: 'power', signalSecondary: 'current', signalTertiary: 'none', telemetry: null, local: null, localAt: 0, master: {}, visitors: {}, browserOnline: false, localChecked: false, lastHttp: 0, masterOnline: false, masterChecked: false, visitorsOnline: false, visitorsChecked: false, lastSample: 0, lastSampleAgeMs: 0, lastSequence: null, samples: [], deviceSamples: {mestre:[],equipe:[],visitantes:[]}, deviceSignal:{mestre:'cpu',equipe:'cpu',visitantes:'rtt'}, deviceSignalSecondary:{mestre:'heap',equipe:'heap',visitantes:'availability'}, events: [], commandEvents: [], commandRuns: [], selected: {mestre:'mestre',equipe:'equipe', visitantes:'visitantes'}, busy: false, energyWh: 0, distanceStart: null, pending: null, polls: {}, telemetryRefreshMs: 250, commandRefreshMs: 2000 };
+  const state = { tab: 'telemetria', range: 30, signal: 'power', signalSecondary: 'current', signalTertiary: 'none', telemetry: null, local: null, localAt: 0, master: {}, visitors: {}, browserOnline: false, localChecked: false, lastHttp: 0, masterOnline: false, masterChecked: false, visitorsOnline: false, visitorsChecked: false, lastSample: 0, lastSampleAgeMs: 0, lastSequence: null, samples: [], deviceSamples: {mestre:[],equipe:[],visitantes:[]}, deviceSignal:{mestre:'cpu',equipe:'cpu',visitantes:'rtt'}, deviceSignalSecondary:{mestre:'heap',equipe:'heap',visitantes:'availability'}, events: [], commandEvents: [], commandRuns: [], selected: {mestre:'mestre',equipe:'equipe', visitantes:'visitantes'}, busy: false, pending: null, polls: {}, telemetryRefreshMs: 250, commandRefreshMs: 2000 };
   const devices = {
     mestre: {group:'mestre', name:'ESP32 mestre', id:'MESTRE', role:'Mestre', function:'Aquisição e telemetria do veículo'},
     equipe: {group:'equipe', name:'ESP32 da equipe', id:'EQUIPE', role:'Satélite / gateway', function:'Recepção UART, Wi-Fi e painel web'},
@@ -107,11 +107,13 @@
   const CAP_SIMULATOR = 1 << 12;
   const CAP_CONTROL = 1 << 13;
   const CAP_SENSORS = 1 << 14;
-  const CAP_TERMINAL_LOGS = 1 << 16;
   const CAP_MASTER_TASKS = 1 << 17;
   const CAP_REVERSE_PERMISSION = 1 << 18;
   const CAP_ISOLATED_DAC = 1 << 20;
   const CAP_DEVELOPER_SETTINGS = 1 << 21;
+  const CAP_OUTPUT_TESTS = 1 << 23;
+  const CAP_BENCH_OUTPUT_TESTS = 1 << 24;
+  const CAP_CONTINUOUS_BUZZER_TEST = 1 << 25;
   const ARM_ISOLATED_DAC = 3;
   const refreshChoices = [1000,500,333,250];
   try {const saved=Number(localStorage.getItem('nexus-telemetry-refresh-ms'));if(refreshChoices.includes(saved))state.telemetryRefreshMs=saved;} catch (_) { /* O painel funciona sem armazenamento local. */ }
@@ -123,7 +125,6 @@
     try {localStorage.setItem('nexus-telemetry-refresh-ms',String(selected));} catch (_) { /* Preferência válida apenas nesta sessão. */ }
     pollTelemetry();
   });
-  const marchas = ['Estacionado','Neutro','Frente','Ré'];
   const navigation = $('tab-telemetria').closest('.tabs');
   const pageTabs = [...navigation.querySelectorAll('.tab')];
   const deviceTabList = $('device-tab-list');
@@ -150,17 +151,72 @@
     if (compact && !expanded && insideMenu) deviceTabsToggle.focus({preventScroll:true});
   }
 
-  function showTab(tab, historyMode = 'replace') {
+  const commandNav = $('command-nav');
+  const commandSidebar = commandNav.parentElement;
+  const commandDrawer = $('command-drawer');
+  const commandMenuToggle = $('command-menu-toggle');
+  const commandLinks = [...commandNav.querySelectorAll('[data-command-link]')];
+  const commandViews = [...$('command-center').querySelectorAll('[data-command-view]')];
+  const compactCommands = matchMedia('(max-width: 760px)');
+  let activeCommand = commandViews[0];
+
+  function currentCommandLink() {
+    return commandNav.querySelector('[aria-current="page"]');
+  }
+
+  function closeCommandMenu(restoreFocus = false) {
+    if (!commandDrawer.open) return;
+    commandDrawer.close();
+    commandMenuToggle.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) commandMenuToggle.focus({preventScroll:true});
+  }
+
+  function syncCommandMenuLayout() {
+    const focused = document.activeElement;
+    if (compactCommands.matches) {
+      commandDrawer.append(commandNav);
+      if (commandNav.contains(focused)) commandMenuToggle.focus({preventScroll:true});
+    } else {
+      const focusSidebar = commandDrawer.open || focused === commandMenuToggle;
+      closeCommandMenu();
+      commandSidebar.append(commandNav);
+      if (focusSidebar) (commandNav.contains(focused) ? focused : currentCommandLink())?.focus({preventScroll:true});
+    }
+  }
+
+  function showTab(route, historyMode = 'replace') {
+    let [tab, command] = route.split('/');
     if (!['telemetria','comandos','controle','mestre','equipe','visitantes','sobre'].includes(tab)) tab = 'telemetria';
-    if (tab === 'visitantes' && state.tab !== tab) state.lastLinkPoll = 0;
+    const previousTab = state.tab;
+    if (tab === 'visitantes' && previousTab !== tab) state.lastLinkPoll = 0;
     state.tab = tab;
     document.querySelectorAll('.page').forEach(el => el.classList.toggle('active', el.id === tab));
+    if (previousTab !== tab) window.scrollTo(0, 0);
     pageTabs.forEach(el => { const active = el.dataset.tab === tab; el.classList.toggle('active', active); el.setAttribute('aria-selected', String(active)); });
     setDeviceMenu(false);
-    if (location.hash !== '#' + tab) history[historyMode+'State'](null, '', '#' + tab);
+    closeCommandMenu();
+
+    let view, opened = false;
+    if (tab === 'comandos') {
+      view = command ? commandViews.find(el => el.dataset.commandView === command) || commandViews[0] : activeCommand;
+      opened = view !== activeCommand || previousTab !== tab;
+      activeCommand = view;
+      commandViews.forEach(el => { el.hidden = el !== view; });
+      commandLinks.forEach(link => {
+        if (link.dataset.commandLink === view.dataset.commandView) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+      });
+    }
+    const hash = '#' + (view ? tab + '/' + view.dataset.commandView : tab);
+    if (location.hash !== hash) history[historyMode+'State'](null, '', hash);
+    if (opened) {
+      view.dispatchEvent(new Event('commandenter'));
+      void pollVisibleReadings();
+    }
     if (tab === 'telemetria') requestAnimationFrame(drawCharts);
     else if (tab === 'mestre') renderDevice('mestre','mestre');
     else if (tab === 'equipe' || tab === 'visitantes') renderGroup(tab);
+    return view;
   }
   pageTabs.forEach(el => el.addEventListener('click', () => showTab(el.dataset.tab, 'push')));
   deviceTabsToggle.addEventListener('click', () => setDeviceMenu(!deviceTabList.classList.contains('is-open'), true));
@@ -168,31 +224,54 @@
   document.addEventListener('pointerdown', event => {
     if (deviceTabList.classList.contains('is-open') && !navigation.contains(event.target)) setDeviceMenu(false);
   });
-  // Os cartões de acompanhamento conservam seus IDs e lógica de atualização.
-  function foldCard(id,label){
-    const content=$(id),panel=document.createElement('details'),heading=document.createElement('summary');
-    panel.className='card fold-panel';heading.textContent=label;
-    content.before(panel);panel.append(heading,content);
+  commandMenuToggle.addEventListener('click', () => {
+    if (!compactCommands.matches || commandDrawer.open) return;
+    commandDrawer.showModal();
+    commandMenuToggle.setAttribute('aria-expanded', 'true');
+    currentCommandLink()?.focus();
+  });
+  $('command-menu-close').addEventListener('click', () => closeCommandMenu(true));
+  commandDrawer.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeCommandMenu(true);
+  });
+  commandDrawer.addEventListener('click', event => {
+    if (event.target === commandDrawer && event.clientX >= commandDrawer.getBoundingClientRect().right)
+      closeCommandMenu(true);
+  });
+  compactCommands.addEventListener?.('change', syncCommandMenuLayout);
+  syncCommandMenuLayout();
+  for (const link of commandLinks) {
+    link.addEventListener('click', event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const view = showTab('comandos/' + link.dataset.commandLink, 'push');
+      if (view.getBoundingClientRect().top < 12) view.scrollIntoView({block:'start'});
+      view.querySelector('h2').focus({preventScroll:true});
+    });
   }
-  $('master-query').closest('details').id='master-queries';
-  [['command-overview','Última ação'],['sync-card','Sincronização com Google'],['simulator-card','Telemetria simulada']].forEach(([id,label])=>foldCard(id,label));
-  const localNetworks=$('wifi-local'),localHeading=localNetworks.previousElementSibling;
-  foldCard('wifi-local','Redes locais · Equipe e Visitantes');
-  localHeading.remove();
-  const historyCard=document.querySelector('.command-history-card');historyCard.id='command-history-card';
-  foldCard('command-history-card','Histórico de ações');
+  document.querySelectorAll('[data-panel-route]').forEach(link => {
+    link.addEventListener('click', event => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const view = showTab(link.dataset.panelRoute, 'push');
+      window.scrollTo(0, 0);
+      const heading = view?.querySelector('h2') ?? $('title-telemetria');
+      heading.tabIndex = -1;
+      heading.focus({preventScroll:true});
+    });
+  });
+
   function revealSection(target){
+    const view = target.closest('[data-command-view]');
+    if (view && (state.tab !== 'comandos' || view.hidden)) showTab('comandos/' + view.dataset.commandView, 'push');
     if(target.matches('details'))target.open=true;
     for(let parent=target.parentElement;parent;parent=parent.parentElement)if(parent.matches('details'))parent.open=true;
-    const destination=target.closest('.fold-panel')||target;
-    destination.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
-    target.setAttribute('tabindex','-1');target.focus({preventScroll:true});
+    target.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+    if (!target.matches('button, input, select, textarea, summary, a[href], [tabindex]')) target.tabIndex = -1;
+    target.focus({preventScroll:true});
   }
-  document.querySelectorAll('[data-scroll-to]').forEach(button=>button.addEventListener('click',()=>{
-    revealSection($(button.dataset.scrollTo));
-    document.querySelectorAll('[data-scroll-to]').forEach(item=>item.classList.toggle('active',item===button));
-  }));
-  document.querySelectorAll('[data-open-clients]').forEach(button=>button.addEventListener('click',()=>{showTab('comandos','push');requestAnimationFrame(()=>revealSection($('wifi-clients-'+button.dataset.openClients)));}));
+  document.querySelectorAll('[data-open-clients]').forEach(button=>button.addEventListener('click',()=>revealSection($('wifi-clients-'+button.dataset.openClients))));
   navigation.addEventListener('keydown', event => {
     if (event.key === 'Escape' && deviceTabList.classList.contains('is-open')) {
       event.preventDefault();
@@ -203,12 +282,22 @@
     const tabs = compactTabLayout.matches ? (inMenu ? deviceTabs : mainTabs) : pageTabs;
     const index = tabs.indexOf(document.activeElement);
     if(index<0)return;
-    const next=event.key==='ArrowRight'?tabs[(index+1)%tabs.length]:event.key==='ArrowLeft'?tabs[(index+tabs.length-1)%tabs.length]:event.key==='Home'?tabs[0]:event.key==='End'?tabs[tabs.length-1]:null;
+    const forward = event.key === 'ArrowRight' || (inMenu && event.key === 'ArrowDown');
+    const backward = event.key === 'ArrowLeft' || (inMenu && event.key === 'ArrowUp');
+    const next=forward?tabs[(index+1)%tabs.length]:backward?tabs[(index+tabs.length-1)%tabs.length]:event.key==='Home'?tabs[0]:event.key==='End'?tabs[tabs.length-1]:null;
     if(next){event.preventDefault();if(!inMenu)showTab(next.dataset.tab, 'push');next.focus();}
   });
   addEventListener('hashchange', () => showTab(location.hash.slice(1)));
   addEventListener('popstate', () => showTab(location.hash.slice(1)));
-  document.querySelectorAll('.range').forEach(el => el.addEventListener('click', () => { state.range = Number(el.dataset.range); document.querySelectorAll('.range').forEach(b => b.classList.toggle('active', b === el)); drawCharts(); }));
+  const chartRanges = [...document.querySelectorAll('.range')];
+  chartRanges.forEach(button => button.addEventListener('click', () => {
+    state.range = Number(button.dataset.range);
+    chartRanges.forEach(range => {
+      range.classList.toggle('active', range === button);
+      range.setAttribute('aria-pressed', String(range === button));
+    });
+    drawCharts();
+  }));
   const electricSlots=[['electric-signal','signal'],['electric-signal-2','signalSecondary'],['electric-signal-3','signalTertiary']];
   function selectedElectricKeys(){return [state.signal,state.signalSecondary,state.signalTertiary].filter(key=>key!=='none');}
   electricSlots.forEach(([id,key])=>$(id).addEventListener('change',event=>{
@@ -224,6 +313,7 @@
   const telemetryMotion={items:{},period:250,arrivedAt:0,tickScale:null,slowingUntil:0};
   const CURRENT_HIGHLIGHT_A=7.5,CURRENT_VISUAL_MAX_A=35;
   const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let smoothing = 1;
   function animateTelemetry(id,target,digits=1,onFrame=()=>{},suffix=''){
     const old=telemetryMotion.items[id];
     if(old&&old.target===target&&old.suffix===suffix)return;
@@ -231,14 +321,18 @@
     if(target===null){delete telemetryMotion.items[id];set(id,'—');onFrame(null);return;}
     const start=old&&Number.isFinite(old.current)?old.current:target;
     const item={current:start,target,frame:0,suffix};telemetryMotion.items[id]=item;
-    const duration=Math.max(230,Math.min(730,telemetryMotion.period*1.55));
+    const duration=Math.max(230,Math.min(730,telemetryMotion.period*1.55))*smoothing;
     const began=performance.now();
     const paint=now=>{
-      const progress=document.hidden||reducedMotion()?1:Math.min(1,(now-began)/duration);
+      const progress=!duration||document.hidden||reducedMotion()?1:Math.min(1,(now-began)/duration);
       item.current=start+(target-start)*Math.sin(progress*Math.PI/2);
       set(id,number(item.current,digits)+suffix);onFrame(item.current);
       if(progress<1)item.frame=requestAnimationFrame(paint);
       else item.frame=0;
+    };
+    item.finish=()=>{
+      cancelAnimationFrame(item.frame);
+      paint(began+duration);
     };
     paint(began);
   }
@@ -324,23 +418,33 @@
     }
     $('speed-fill').closest('svg').setAttribute('aria-label','Velocidade em escala de 0 a '+scale+' km/h'+(peakVisible?'. Velocidade antes da desaceleração: '+number(speedPeak.value,1)+' km/h.':''));
   }
-  const powerPeak={last:null,candidate:0,value:null,until:0,cooldownUntil:0,timer:null,minimum:120,minimumFall:55,markerId:'power-peak-marker',labelId:'power-peak-label',unit:' W',digits:0};
-  const currentPeak={last:null,candidate:0,value:null,until:0,cooldownUntil:0,timer:null,minimum:2,minimumFall:.8,markerId:'current-peak-marker',labelId:'current-peak-label',unit:' A',digits:2,highlight:CURRENT_HIGHLIGHT_A};
   const POWER_VISUAL_MAX_W=1000;
+  const powerPeak={last:null,candidate:0,cooldownUntil:0,timer:null,minimum:120,minimumFall:55,maximum:POWER_VISUAL_MAX_W,markerId:'power-peak-marker',labelId:'power-peak-label',unit:' W',digits:0};
+  const currentPeak={last:null,candidate:0,cooldownUntil:0,timer:null,minimum:2,minimumFall:.8,maximum:CURRENT_VISUAL_MAX_A,markerId:'current-peak-marker',labelId:'current-peak-label',unit:' A',digits:2,highlight:CURRENT_HIGHLIGHT_A};
   function recordMeterPeak(peak,reading){
     const now=performance.now();
-    if(reading===null){clearTimeout(peak.timer);Object.assign(peak,{last:null,candidate:0,value:null,until:0,cooldownUntil:0,timer:null});$(peak.markerId).classList.remove('is-visible');$(peak.labelId).classList.remove('is-visible');return;}
+    if(reading===null){
+      clearTimeout(peak.timer);
+      Object.assign(peak,{last:null,candidate:0,cooldownUntil:0,timer:null});
+      $(peak.markerId).classList.remove('is-visible');
+      $(peak.labelId).classList.remove('is-visible');
+      return;
+    }
     if(peak.last===null){peak.last=reading;peak.candidate=reading;return;}
     if(Math.sign(reading)===Math.sign(peak.candidate)&&Math.abs(reading)>Math.abs(peak.candidate))peak.candidate=reading;
     const fall=Math.abs(peak.candidate)-Math.abs(reading);
     if(Math.abs(peak.candidate)>=peak.minimum&&fall>=Math.max(peak.minimumFall,Math.abs(peak.candidate)*.25)&&now>=peak.cooldownUntil){
-      peak.value=peak.candidate;peak.until=now+1000;peak.cooldownUntil=now+2500;
+      const recorded=peak.candidate, magnitude=Math.abs(recorded);
+      peak.cooldownUntil=now+2500;
       peak.candidate=reading;clearTimeout(peak.timer);
-      const label=$(peak.labelId);label.textContent='Pico · '+number(peak.value,peak.digits)+peak.unit;
-      label.classList.toggle('is-regen',peak.value<0);
-      label.classList.toggle('is-elevated',!!peak.highlight&&Math.abs(peak.value)>peak.highlight);
+      const label=$(peak.labelId),marker=$(peak.markerId);
+      label.textContent='Pico · '+number(recorded,peak.digits)+peak.unit;
+      label.classList.toggle('is-regen',recorded<0);
+      label.classList.toggle('is-elevated',recorded>=0&&!!peak.highlight&&magnitude>peak.highlight);
       label.classList.add('is-visible');
-      peak.timer=setTimeout(()=>{peak.until=0;$(peak.markerId).classList.remove('is-visible');label.classList.remove('is-visible');},1000);
+      marker.style.left=Math.min(99,Math.max(1,magnitude/peak.maximum*100))+'%';
+      marker.classList.add('is-visible');
+      peak.timer=setTimeout(()=>{marker.classList.remove('is-visible');label.classList.remove('is-visible');},PEAK_HOLD_MS);
     }
     if(Math.sign(reading)!==Math.sign(peak.candidate))peak.candidate=reading;
     peak.last=reading;
@@ -354,10 +458,7 @@
     if(power===null)return;
     const fraction=Math.min(1,Math.abs(power)/POWER_VISUAL_MAX_W);
     $('power-rail-fill').style.setProperty('--fill-level',(fraction*100)+'%');
-    const peak=$('power-peak-marker'),visible=powerPeak.value!==null&&powerPeak.until>performance.now();
-    peak.classList.toggle('is-visible',visible);
-    if(visible)peak.style.left=Math.min(99,Math.max(1,Math.abs(powerPeak.value)/POWER_VISUAL_MAX_W*100))+'%';
-    rail.setAttribute('aria-label','Potência elétrica: '+number(power,0)+' W; barra de 0 a '+POWER_VISUAL_MAX_W+' W'+(power<0?' em regeneração':''));
+    rail.setAttribute('aria-label','Potência elétrica: '+number(power,2)+' W; barra de 0 a '+POWER_VISUAL_MAX_W+' W'+(power<0?' em regeneração':''));
     $('power-card').classList.toggle('is-regen',power<0);
   }
 
@@ -379,8 +480,14 @@
     const stale = !state.telemetry || !state.telemetry.valido || elapsed === null || elapsed >= 2000;
     document.querySelectorAll('.speed-card,.metric-card,.quick-strip,.chart-card,.detail-card').forEach(el => el.classList.toggle('stale', stale));
     if (state.telemetry) badge('data-badge', stale ? 'Dados desatualizados' : state.telemetry.simulado ? 'Dados simulados' : 'Dados do mestre', stale || state.telemetry.simulado ? 'warn' : 'good');
+    renderReverseState(stale);
     renderCriticalTelemetry(stale);
     renderHealth();
+    const arming = pendingArmingRun();
+    if (arming && Date.now() >= arming.followUntil) {
+      finishArmingRun(arming, 'Conclusão não confirmada',
+        'O Mestre recebeu o pedido. A consulta ainda não confirmou o armamento.', 'warn');
+    }
   }
   function renderCriticalTelemetry(stale){
     const d=stale?null:state.telemetry,sim=!!d?.simulado;
@@ -392,7 +499,7 @@
     set('critical-brake',sim?format(value(d,'freio_decimos_percentual',10),'%',1):'Não disponível');
     set('critical-current',electrical?format(value(d,'corrente_centesimos_a',100),'A',2):'Não disponível');
     set('critical-voltage',electrical?format(value(d,'tensao_pacote_mv',1000),'V',3):'Não disponível');
-    set('critical-power',electrical?format(value(d,'potencia_w'),'W',0):'Não disponível');
+    set('critical-power',electrical?format(value(d,'potencia_w'),'W',2):'Não disponível');
   }
   // A ordem das causas segue os bits de CausaSaudeSistema no mestre.
   const healthCauses = [
@@ -490,25 +597,31 @@
     }
     renderDeviceSystemHealth(healthState);
   }
-  function showUnconfirmedControl(text, detail) {
+  function showUnconfirmedControl(text) {
     state.controlUnconfirmed = true;
     renderControlSensors(null);
     controlNotice(text, 'warning');
-    badge('actuation-status', 'Atuação não confirmada', 'muted');
+    set('remote-speed-effective', '—');
+    $('actuation-status').hidden = true;
     badge('vehicle-arm-badge', 'Estado do carro não confirmado', 'muted');
     const lastReading = state.master.controle_remoto ? 'A última leitura pode estar desatualizada.' : 'Nenhuma leitura confirmada.';
-    set('remote-checked', detail || lastReading);
+    set('remote-reading-warning', lastReading);
+    $('remote-reading-warning').hidden = false;
   }
 
   async function refreshControlState() {
     if (!await masterQuery('controle_remoto')) {
-      showUnconfirmedControl('Mestre sem resposta. Estado não confirmado.');
+      if (!state.lastControlAt || Date.now() - state.lastControlAt > 5000)
+        showUnconfirmedControl(state.masterChecked && !state.masterOnline
+          ? 'Mestre sem resposta. Estado não confirmado.' : 'Aguardando atualização do controle.');
       availability();
     }
   }
 
   function commandCardOpen(id) {
-    return state.tab === 'comandos' && $(id)?.closest('details')?.open === true;
+    const card = $(id);
+    return state.tab === 'comandos' && card?.closest('[data-command-view]') === activeCommand &&
+      !card.closest('[hidden]');
   }
 
   function liveReadingsAvailable() {
@@ -518,7 +631,8 @@
   async function refreshDeveloperSettings() {
     if (!await masterQuery('ajustes_desenvolvedor')) {
       state.developerUnconfirmed = true;
-      set('developer-status', 'Sem resposta do Mestre.');
+      set('developer-status', state.masterChecked && !state.masterOnline
+        ? 'Sem resposta do Mestre.' : 'Aguardando confirmação dos ajustes.');
       set('developer-limiter-state', 'Limites em uso sem confirmação.');
       availability();
     }
@@ -532,7 +646,9 @@
     const queries = [];
     const capabilities = state.master.versao?.capacidades;
     if (state.masterOnline) {
-      if ((tab === 'controle' || tab === 'telemetria' || commandCardOpen('sensor-command')) &&
+      if ((tab === 'controle' || tab === 'telemetria' || commandCardOpen('sensor-command') ||
+          !state.master.controle_remoto || autoArmInProgress(state.master.controle_remoto) ||
+          (pendingArmingRun() && Date.now() - state.lastControlAt >= state.commandRefreshMs)) &&
           (!Number.isFinite(capabilities) || (capabilities & CAP_CONTROL) !== 0 || state.master.controle_remoto)) {
         queries.push(refreshControlState);
       }
@@ -566,13 +682,15 @@
   async function pollVisibleReadings() {
     if (state.polls.liveCycle || !liveReadingsAvailable()) return;
     const tab = state.tab;
+    const view = activeCommand;
     const queries = visibleReadings(tab);
     if (!queries.length) return;
     state.polls.liveCycle = true;
     const started = performance.now(), first = (state.nextVisibleReading || 0) % queries.length;
     try {
       // Retoma da próxima leitura se a janela acabar antes de concluir o ciclo.
-      for (let count = 0; count < queries.length && state.tab === tab && liveReadingsAvailable(); count++) {
+      for (let count = 0; count < queries.length && state.tab === tab && activeCommand === view &&
+           liveReadingsAvailable(); count++) {
         if (count > 0 && performance.now()-started >= state.telemetryRefreshMs) break;
         const index = (first+count) % queries.length;
         state.nextVisibleReading = index+1;
@@ -594,11 +712,12 @@
   }
   $('health-shortcut').addEventListener('click',openHealthDiagnostics);
   function openHealthCause(cause) {
-    if (state.tab !== cause.tab) showTab(cause.tab, 'push');
+    if (cause.tab !== 'comandos' && state.tab !== cause.tab) showTab(cause.tab, 'push');
     if (cause.query) $('master-query').value = cause.query;
     requestAnimationFrame(() => {
       const target = $(cause.target);
-      const destination = target && !target.closest('[hidden]') ? target : $('health-diagnostics');
+      const destination = target && (target.closest('[data-command-view]') || !target.closest('[hidden]'))
+        ? target : $('health-diagnostics');
       if (destination) revealSection(destination);
       if (cause.query) $('run-master-query').click();
     });
@@ -625,7 +744,7 @@
     const electrical=d.simulado || !!(d.estado_mpu & 128);
     const ina=electrical&&!d.simulado&&!!(d.estado_ina&1);
     const sample = {time:now, simulated:d.simulado, speed:value(d,'velocidade_centesimos_kmh',100), accel:d.simulado || (d.estado_mpu & 1) ? value(d,'aceleracao_milesimos_ms2',1000) : null, power:electrical ? value(d,'potencia_w') : null, current:electrical ? value(d,'corrente_centesimos_a',100) : null, voltage:electrical ? value(d,'tensao_pacote_mv',1000) : null,
-      soc:batteryCharge(d),autonomy:d.simulado?value(d,'autonomia_decimos_km',10):null,
+      soc:batteryCharge(d),autonomy:value(d,'autonomia_decimos_km',10),
       shunt:ina?value(d,'ina_shunt_microvolts',1000):null,inaTemp:ina?value(d,'ina_temperatura_centesimos_c',100):null,
       inaEnergy:ina&&(d.estado_ina&2)?value(d,'ina_energia_mwh',1000):null,inaCharge:ina&&(d.estado_ina&4)?value(d,'ina_carga_mah',1000):null};
     const previousMotion=state.samples.length?state.samples[state.samples.length-1]:null;
@@ -639,14 +758,8 @@
     if(telemetryMotion.slowingUntil>now)telemetryMotion.slowingTimer=setTimeout(()=>$('speed-card').classList.remove('is-slowing'),telemetryMotion.slowingUntil-now);
     recordMeterPeak(powerPeak,sample.power);
     recordMeterPeak(currentPeak,sample.current);
-    if (state.samples.length && !state.samples[state.samples.length-1].gap) {
-      const previous = state.samples[state.samples.length-1];
-      const hours = Math.min((now - previous.time) / 3600000, 2 / 3600);
-      if (previous.power !== null && sample.power !== null) state.energyWh += (previous.power + sample.power) / 2 * hours;
-    }
     state.samples.push(sample); state.samples = state.samples.filter(s => now - s.time <= 610000);
     state.lastSequence = d.sequencia; state.lastSample = now; state.lastSampleAgeMs = Number.isFinite(d.idade_ms) ? Math.max(0,d.idade_ms) : 0;
-    if (state.distanceStart === null && Number.isFinite(d.percurso_metros)) state.distanceStart = d.percurso_metros;
     $('export-csv').disabled = false;
     drawCharts();
   }
@@ -683,7 +796,7 @@
     if(telemetryMotion.powerUnit!==undefined&&telemetryMotion.powerUnit!==powerKw){const oldPower=telemetryMotion.items.power;if(oldPower?.frame)cancelAnimationFrame(oldPower.frame);delete telemetryMotion.items.power;}
     telemetryMotion.powerUnit=powerKw;
     set('power-unit',powerKw?'kW':'W');
-    animateTelemetry('power',powerKw?power/1000:power,powerKw?2:0,current=>renderPowerRail(current===null?null:powerKw?current*1000:current));
+    animateTelemetry('power',powerKw?power/1000:power,2,current=>renderPowerRail(current===null?null:powerKw?current*1000:current));
     if(power===null)$('power-card').classList.remove('is-regen');
     animateTelemetry('current-primary',current,2,reading=>{
       const magnitude=Math.abs(reading||0),card=$('current-card');
@@ -693,15 +806,16 @@
       card.style.setProperty('--current-red',Math.round(intensity*100)+'%');
       card.style.setProperty('--current-heat',(intensity*.34).toFixed(3));
       $('current-meter-fill').style.setProperty('--fill-level',Math.min(100,magnitude/CURRENT_VISUAL_MAX_A*100)+'%');
-      const peak=$('current-peak-marker'),visible=currentPeak.value!==null&&currentPeak.until>performance.now()&&reading!==null;
-      peak.classList.toggle('is-visible',visible);
-      if(visible)peak.style.left=Math.min(99,Math.max(1,Math.abs(currentPeak.value)/CURRENT_VISUAL_MAX_A*100))+'%';
     },' A');
-    set('gear', d.simulado ? marchas[d.marcha] || 'Não disponível' : 'Não disponível'); set('distance', format(value(d,'percurso_metros',1000),'km',2)); set('master-time', age(value(d,'tempo_mestre_ms'))); set('source', d.simulado ? 'Dados simulados' : 'Mestre');
+    const gear=controlGears[state.master.controle_remoto?.faixa_marcha_fisica];
+    set('gear',!d.simulado&&gear&&gear!=='Nenhuma'?gear:'—');
+    set('distance',format(value(d,'odometro_metros',1000),'km',2));
     set('voltage', format(electrical ? value(d,'tensao_pacote_mv',1000) : null,'V',3)); set('current', format(current,'A',2)); set('power-detail',format(power,'W',2)); set('soc-detail', format(soc,'%',2));
-    set('range-estimate',format(d.simulado?value(d,'autonomia_decimos_km',10):null,'km',2));
-    const distanceKm = state.distanceStart === null ? null : (d.percurso_metros - state.distanceStart)/1000;
-    set('consumption', electrical && distanceKm !== null && distanceKm >= 0.1 && state.energyWh >= 0 ? format(state.energyWh/distanceKm,'Wh/km',2) : 'Não disponível');
+    set('range-estimate',format(value(d,'autonomia_decimos_km',10),'km',2));
+    const consumption=state.master.consumo_veiculo;
+    const consumptionRecent=consumption && consumption.simulado===d.simulado &&
+      Math.abs(d.tempo_mestre_ms-consumption.tempo_mestre_ms)<10000;
+    set('consumption',consumptionRecent ? format(value(consumption,'consumo_medio_wh_km'),'Wh/km',2) : 'Não disponível');
     const ina=electrical&&!d.simulado&&!!(d.estado_ina&1);
     badge('ina-badge',ina?'Leitura do INA228':d.simulado?'Simulação':'Sem leitura',ina?'good':d.simulado?'warn':'muted');
     set('ina-shunt',ina?format(value(d,'ina_shunt_microvolts',1000),'mV',3):'Não disponível');
@@ -712,7 +826,6 @@
     const throttle = value(d,'acelerador_decimos_percentual',10), brake = d.simulado ? value(d,'freio_decimos_percentual',10) : null;
     animateTelemetry('throttle-arc-value',throttle,0,current=>{$('throttle-fill').style.setProperty('--fill-level',Math.max(0,Math.min(100,current||0))+'%');},'%');
     animateTelemetry('brake-arc-value',brake,0,current=>{$('brake-fill').style.setProperty('--fill-level',Math.max(0,Math.min(100,current||0))+'%');},'%');
-    set('throttle', format(throttle,'%',1)); set('brake',format(brake,'%',1)); $('throttle-bar').style.width = Math.max(0,Math.min(100,throttle || 0))+'%'; $('brake-bar').style.width = Math.max(0,Math.min(100,brake || 0))+'%';
     const mpu = d.estado_mpu || 0; set('mpu', d.simulado ? 'Dados simulados' : mpu & 1 ? (mpu & 2 ? 'Ativo · calibrado' : 'Ativo · sem calibração') : 'Inativo'); set('mpu-temp', mpu & 1 ? format(value(d,'temperatura_mpu_centesimos_c',100),'°C',1) : 'Não disponível');
     set('packet-rate',format(value(d,'taxa_pacotes_centesimos_hz',100),'Hz',2)); set('sample-age',age(value(d,'idade_ms'))); set('packet-loss',format(value(d,'taxa_perda_centesimos_percentual',100),'%',2)); set('crc-fails',Number.isFinite(d.falhas_crc) ? String(d.falhas_crc) : 'Não disponível');
     badge('link-badge', d.idade_ms < 2000 ? 'Atual' : 'Desatualizado', d.idade_ms < 2000 ? 'good' : 'warn');
@@ -727,8 +840,12 @@
       void pollRemote();
       void pollCommandStates();
       void pollVisibleReadings();
-      const d = await getJSON('/api/telemetria'); state.browserOnline = true; state.telemetry = d;
-      if (d.valido && d.idade_ms < 2000) { const first = state.lastSequence === null; appendSample(d); if (first) event(d.simulado ? 'Telemetria simulada recebida.' : 'Telemetria recebida do mestre.'); renderTelemetry(d); observeOdometerRun(d); }
+      if(state.tab==='telemetria'&&state.masterOnline&&Date.now()-(state.lastConsumptionPoll||0)>=5000){
+        state.lastConsumptionPoll=Date.now();
+        void masterQuery('consumo_veiculo').then(data=>{state.master.consumo_veiculo=data;});
+      }
+      const d = await getJSON('/api/telemetria'); state.browserOnline = true; state.telemetry = d; state.telemetryReceivedAt=Date.now();
+      if (d.valido && d.idade_ms < 2000) { const first = state.lastSequence === null; appendSample(d); if (first) event(d.simulado ? 'Telemetria simulada recebida.' : 'Telemetria recebida do mestre.'); renderTelemetry(d); }
       else if (state.lastSequence !== null && (!state.samples.length || !state.samples[state.samples.length-1].gap)) { state.samples.push({time:Date.now(),gap:true}); event('Telemetria desatualizada.','warn'); drawCharts(); }
     } catch (error) { failed = true; state.browserOnline = Date.now() - state.lastHttp < 5000; if (state.lastSequence !== null && (!state.samples.length || !state.samples[state.samples.length-1].gap)) {state.samples.push({time:Date.now(),gap:true}); event('Conexão com a equipe interrompida.','warn'); drawCharts();} }
     finally {
@@ -743,13 +860,23 @@
     catch (_) { state.browserOnline = Date.now() - state.lastHttp < 5000; deviceSample('equipe',{cpu:null,core0:null,heap:null,temp:null,rate:null}); }
     finally {state.localChecked=true;state.polls.local = false; set('equipe-client-count',state.local&&Number.isFinite(state.local.clientes_wifi)?String(state.local.clientes_wifi):'—');updateStatus(); renderGroup('equipe');}
   }
+  function confirmarMestreIndisponivel(){
+    const agora=Date.now();
+    state.masterPingFailures=(state.masterPingFailures||0)+1;
+    const telemetriaRecente=state.telemetry?.valido && state.telemetry.idade_ms<2500 &&
+      agora-(state.telemetryReceivedAt||0)<3000;
+    return state.masterPingFailures>=3 && !telemetriaRecente && agora-(state.masterSeenAt||0)>=5000;
+  }
   async function masterQuery(consult, quiet = true) {
     const key = 'master-' + consult; if (state.polls[key]) return state.polls[key];
     const pending=(async()=>{
-      try { const d = await remote(() => getJSON('/api/mestre?consulta=' + encodeURIComponent(consult), 18000)); const restored=consult==='ping'&&!state.masterOnline;state.master[consult] = d; state.masterOnline = true; if(consult==='saude')state.lastHealthAt=Date.now(); if(consult==='diagnostico_mestre')state.masterDiagnosisAt=Date.now(); if(restored){state.lastCommandPoll=0;state.lastAuxPoll=0;}updateMasterUI(consult,d); if(consult==='ping')deviceSample('mestre',{rtt:value(d,'rtt_ms')});if(consult==='diagnostico_mestre')deviceSample('mestre',{cpu:d.cpu_valida?value(d,'cpu_total_decimos_percentual',10):null,core0:d.cpu_valida?value(d,'cpu_nucleo_0_decimos_percentual',10):null,core1:d.cpu_valida?value(d,'cpu_nucleo_1_decimos_percentual',10):null,heap:value(d,'heap_interno_livre',1024),temp:d.temperatura_valida?value(d,'temperatura_centesimos_c',100):null}); if (!quiet) commandEvent('MESTRE', consult, 'Executado', d); return d; }
+      const startedAt = performance.now();
+      try { const d = await remote(() => getJSON('/api/mestre?consulta=' + encodeURIComponent(consult), 18000)); const restored=consult==='ping'&&!state.masterOnline;state.master[consult] = d; state.masterOnline = true; state.masterPingFailures=0; state.masterSeenAt=Date.now(); if(consult==='controle_remoto')state.lastControlAt=Date.now(); if(consult==='saude')state.lastHealthAt=Date.now(); if(consult==='diagnostico_mestre')state.masterDiagnosisAt=Date.now(); if(restored){state.lastCommandPoll=0;state.lastAuxPoll=0;}updateMasterUI(consult,d,startedAt); if(consult==='ping')deviceSample('mestre',{rtt:value(d,'rtt_ms')});if(consult==='diagnostico_mestre')deviceSample('mestre',{cpu:d.cpu_valida?value(d,'cpu_total_decimos_percentual',10):null,core0:d.cpu_valida?value(d,'cpu_nucleo_0_decimos_percentual',10):null,core1:d.cpu_valida?value(d,'cpu_nucleo_1_decimos_percentual',10):null,heap:value(d,'heap_interno_livre',1024),temp:d.temperatura_valida?value(d,'temperatura_centesimos_c',100):null}); if (!quiet) commandEvent('MESTRE', consult, 'Executado', d); return d; }
       catch (error) {
-        if (consult === 'ping') {
+        if (consult === 'wifi') state.master.wifi = null;
+        if (consult === 'ping' && confirmarMestreIndisponivel()) {
           state.masterOnline = false;
+          state.masterChecked = true;
           showUnconfirmedControl('Mestre sem resposta. Estado não confirmado.');
           deviceSample('mestre',{rtt:null,cpu:null,core0:null,core1:null,heap:null,temp:null});
         }
@@ -757,7 +884,7 @@
         return null;
       }
       finally {
-        if (consult === 'ping') state.masterChecked = true;
+        if (consult === 'ping' && state.masterOnline) state.masterChecked = true;
         updateStatus();
         availability();
         if (state.tab === 'mestre' || (consult !== 'controle_remoto' && consult !== 'sensores')) renderDevice('mestre','mestre');
@@ -1098,9 +1225,9 @@
     $('device-chart-' + group).setAttribute('aria-label', 'Histórico de ' + charts.map(chart => chart.label + ' em ' + chart.unit).join(' e ') + ' de ' + devices[id].name);
     if (state.tab === group) requestAnimationFrame(() => drawDeviceChart(group, id));
   }
-  const actionNames={velocidade_maxima:'Definir velocidade máxima',parada_remota:'Parada de emergência',verificar_ota:'Verificar atualizações',autorizar_mestre:'Autorizar OTA do mestre',autorizar_equipe:'Autorizar OTA da Equipe',autorizar_visitantes:'Autorizar OTA de Visitantes',autorizar_todos:'Autorizar OTA de todos',cancelar_ota:'Cancelar OTA',alternar_relatorios:'Pausar ou retomar relatórios',resumo_terminal:'Solicitar resumo no terminal',sincronizar_google:'Solicitar sincronização',zerar_percurso:'Zerar percurso',intervalo_relatorio:'Alterar intervalo do relatório',intervalo_ota:'Alterar intervalo de verificação OTA',intervalo_telemetria_ota:'Alterar telemetria durante OTA',simulador_telemetria:'Alterar simulador de telemetria',wifi_test:'Testar nova rede Wi-Fi',wifi_conectar_salva:'Conectar rede salva',wifi_excluir_salva:'Excluir rede salva',wifi_primary:'Definir rede principal',wifi_restaurar_principal:'Restaurar rede principal',wifi_automatico:'Alterar conexão automática',wifi_politica:'Salvar política Wi-Fi'};
+  const actionNames={velocidade_maxima:'Definir velocidade máxima',parada_remota:'Parada de emergência',verificar_ota:'Verificar atualizações',autorizar_mestre:'Autorizar OTA do mestre',autorizar_equipe:'Autorizar OTA da Equipe',autorizar_visitantes:'Autorizar OTA de Visitantes',autorizar_todos:'Autorizar OTA de todos',cancelar_ota:'Cancelar OTA',sincronizar_google:'Solicitar sincronização',intervalo_ota:'Alterar intervalo de verificação OTA',intervalo_telemetria_ota:'Alterar telemetria durante OTA',simulador_telemetria:'Alterar simulador de telemetria',wifi_test:'Testar nova rede Wi-Fi',wifi_conectar_salva:'Conectar rede salva',wifi_excluir_salva:'Excluir rede salva',wifi_primary:'Definir rede principal',wifi_restaurar_principal:'Restaurar rede principal',wifi_automatico:'Alterar conexão automática',wifi_politica:'Salvar política Wi-Fi'};
   const timeOf = time => new Date(time).toLocaleTimeString('pt-BR');
-  Object.assign(actionNames,{limite_marcha:'Definir marcha máxima',velocidade_maxima:'Salvar velocidade máxima',limite_acelerador:'Salvar acelerador máximo',liberar_parada_remota:'Armar',ajuste_desenvolvedor:'Salvar alterações'});
+  Object.assign(actionNames,{limite_marcha:'Definir marcha máxima',velocidade_maxima:'Salvar referência de velocidade',limite_acelerador:'Salvar acelerador máximo',liberar_parada_remota:'Armar',ajuste_desenvolvedor:'Salvar alterações'});
   const controlFields = {
     velocidade_maxima: ['remote-speed',100,35,'velocidade_maxima_centesimos_kmh'],
     limite_acelerador: ['remote-throttle-max',10,100,'acelerador_maximo_decimos_percentual']
@@ -1123,15 +1250,24 @@
       [30,'Marcha máxima','',1,1,3],
       [7,'Tempo com pedal solto para armar','ms',1,250,3000],
       [12,'Velocidade máxima para armar','km/h',100,0,100],
-      [13,'Espera antes de rearmar','ms',1,5000,30000]
+      [13,'Espera antes de rearmar','ms',1,5000,30000],
+      [37,'Primeiro aviso de armamento','s',1000,0,120000],
+      [38,'Prazo do armamento automático','s',1000,1000,120000]
     ]],
     ['Limitador de velocidade', [
-      [29,'Velocidade máxima','km/h',100,0,3500],
+      [29,'Referência de velocidade','km/h',100,0,3500],
       [28,'Acelerador máximo','%',10,0,1000],
       [9,'Faixa de redução progressiva','km/h',100,1,1000],
       [10,'Margem para retomar após o corte','km/h',100,1,500],
-      [11,'Leituras consecutivas para retomar','',1,1,20],
-      [8,'Rampa de subida do acelerador','p.p./s',10,10,1000]
+      [11,'Leituras consecutivas para retomar','',1,1,20]
+    ]],
+    ['Perfis de marcha', [
+      [41,'Teto da marcha L','km/h',100,0,3500],
+      [44,'Rampa da marcha L','%/s',10,0,1000],
+      [42,'Teto da marcha M','km/h',100,0,3500],
+      [45,'Rampa da marcha M','%/s',10,0,1000],
+      [43,'Teto da marcha H','km/h',100,0,3500],
+      [46,'Rampa da marcha H','%/s',10,0,1000]
     ]],
     ['Rodas e encoders', [
       [16,'Diâmetro da roda esquerda','mm',1,50,2000],
@@ -1152,7 +1288,9 @@
       [31,'Baterias em série','',1,1,5],
       [32,'Tensão por bateria a 0%','V',1000,9000,14000],
       [33,'Tensão por bateria a 100%','V',1000,10000,15000],
-      [34,'Tempo parado para estimar a carga','s',1000,100,120000]
+      [34,'Tempo parado para estimar a carga','s',1000,100,120000],
+      [39,'Capacidade útil do banco','Wh',1,0,50000],
+      [40,'Consumo de referência','Wh/km',100,0,100000]
     ]],
     ['Sinalização', [
       [35,'Intensidade máxima do buzzer','%',1,0,100],
@@ -1162,7 +1300,7 @@
   const developerSettings = new Map(developerGroups.flatMap(([,rows])=>rows.map(row=>[row[0],row])));
   const developerDefaults = [500,2500,650,200,50,1000,5000,500,250,300,30,2,50,5000,20,5000,
     1200,1200,5000,5000,1000,1000,600,600,1000,1000,1000,1000,1000,3000,3,
-    4,11200,13000,1000,65,1];
+    4,11200,13000,1000,65,1,5000,15000,0,0,0,0,0,0,0,0];
   const developerHelp = [
     'Tensão de referência no início do curso do pedal.',
     'Tensão de referência no fim do curso do pedal.',
@@ -1193,14 +1331,20 @@
     'Multiplica a aceleração longitudinal filtrada do MPU6050.',
     'Multiplica o pedido do pedal depois da zona morta. Os limites de aceleração continuam valendo.',
     'Maior: permite mais acelerador. Menor: reduz o máximo permitido, inclusive longe do limite de velocidade. Zero bloqueia a tração.',
-    'Maior: corta o pedido de aceleração mais tarde. Menor: corta mais cedo. Zero bloqueia a tração. O Mestre usa a maior velocidade válida das rodas.',
+    'Em frente, o Mestre usa o maior valor entre esta referência e o teto da marcha. Em ré, usa apenas esta referência. Zero bloqueia a tração em ambos os sentidos.',
     'Marcha mais alta permitida pelo Mestre quando o controle de marcha está habilitado.',
     'Multiplica as tensões por bateria para obter os limites do banco.',
     'Abaixo deste limite por bateria, a estimativa de carga chega a 0%.',
     'Acima deste limite por bateria, a estimativa de carga chega a 100%.',
     'O odômetro deve indicar repouso contínuo por este tempo. Em movimento, o painel mantém a última estimativa.',
     'Limita a intensidade dos avisos sonoros. Zero silencia o buzzer.',
-    'Liga ou desliga o RGB da placa do Mestre, no GPIO 48. Os LEDs externos e o buzzer continuam sinalizando.'
+    'Liga ou desliga o RGB da placa do Mestre, no GPIO 48. Os LEDs externos e o buzzer continuam sinalizando.',
+    'Tempo até o aviso visual de demora no armamento. Zero desativa esse aviso. Vale na próxima partida.',
+    'Tempo máximo para armar na partida. Ao expirar, o LED indica a situação e o rearme passa a ser manual. Vale na próxima partida.',
+    'Energia utilizável do banco carregado. Zero desativa a estimativa de autonomia.',
+    'Consumo de referência obtido em pista. A estimativa usa a última carga medida em repouso. Zero desativa a estimativa.',
+    ...Array(3).fill('Teto do perfil em frente. Zero usa apenas a referência do Controle.'),
+    ...Array(3).fill('Taxa de subida do acelerador em pontos percentuais por segundo. Zero desativa a rampa. A redução é imediata.')
   ];
   const developerGears = ['', 'L', 'M', 'H'];
   const developerLedOptions = ['Desligado', 'Ligado'];
@@ -1217,6 +1361,7 @@
       aria-labelledby="developer-tab-${index}" ${index===0?'':'hidden'}>
       ${group==='Armamento'?'<p class="developer-startup">Parada de emergência na partida <strong>Inativa por padrão</strong>. O carro inicia desarmado.</p>':''}
       ${group==='Limitador de velocidade'?'<p id="developer-limiter-state" class="developer-startup" role="status">Aguardando ajustes do Mestre.</p>':''}
+      ${group==='Perfis de marcha'?'<p id="developer-gear-ceilings" class="developer-startup" role="status">Aguardando ajustes do Mestre.</p>':''}
       ${rows.map(([id,label,unit,scale,min,max])=>`<div class="developer-row">
         <div class="developer-name">
           <label for="developer-value-${id}">${label}${unit?' ('+unit+')':''}
@@ -1232,6 +1377,9 @@
       </div>`).join('')}
     </div>`).join('');
   $('developer-save').dataset.cap=String(CAP_DEVELOPER_SETTINGS);
+  document.querySelectorAll('[data-output-test]').forEach(button=>{
+    button.dataset.cap=String(Number(button.dataset.outputTest)<3?CAP_OUTPUT_TESTS:CAP_BENCH_OUTPUT_TESTS);
+  });
   const developerInputs=[...$('developer-settings').querySelectorAll('input, select')];
   function bindSettingsTabs(id, onSelect) {
     const tabs=[...$(id).querySelectorAll('[role="tab"]')];
@@ -1262,7 +1410,8 @@
   const radioSettings={};
   for(const target of ['equipe','visitantes']){
     const panel=$('developer-panel-'+target);
-    panel.innerHTML=`<p class="command-field-status" role="status">Aguardando o satélite.</p>
+    panel.innerHTML=`<div class="developer-section-head"><h3>Perfil Wi-Fi do satélite</h3>
+        <p class="command-field-status" role="status">Aguardando o satélite.</p></div>
       <fieldset class="developer-fields" aria-label="Wi-Fi do satélite" disabled>
         <div class="command-fields developer-radio-fields">
           <label>Canal Wi-Fi<input type="number" min="1" max="13" step="1" required></label>
@@ -1272,15 +1421,21 @@
         </div>
         <p class="command-field-status">0 dBm neste campo usa o padrão do rádio. Os ajustes entram em vigor ao reiniciar o satélite.</p>
         <div class="wifi-step-actions">
-          <button type="button" class="button" data-master-action="salvar_radio_satelite" data-radio-target="${target}" disabled>Salvar Wi-Fi</button>
+          <button type="button" class="button" data-master-action="salvar_radio_satelite" data-radio-target="${target}" disabled>Salvar perfil Wi-Fi</button>
         </div>
       </fieldset>
-      <p><button type="button" class="button secondary developer-radio-clients">Gerenciar conexões</button></p>`;
-    panel.querySelector('.developer-radio-clients').addEventListener('click',()=>revealSection($('wifi-local')));
+      <div class="wifi-step-actions">
+        <button type="button" class="button secondary developer-radio-refresh">Atualizar perfil</button>
+        <button type="button" class="button secondary developer-radio-clients">Gerenciar conexões</button>
+      </div>`;
+    panel.querySelector('.developer-radio-clients').addEventListener('click',()=>revealSection($('wifi-clients-'+target)));
+    const refresh=panel.querySelector('.developer-radio-refresh');
+    refresh.addEventListener('click',()=>void refreshRadioSettings(target));
     radioSettings[target]={
       query:'satelite_'+target+'_radio',
       status:panel.querySelector('[role="status"]'),
       fieldset:panel.querySelector('fieldset'),
+      refresh,
       fields:[...panel.querySelectorAll('input, select')],
       confirmed:false,
     };
@@ -1289,7 +1444,7 @@
     developerDevice=tab.id.slice('developer-device-'.length);
     void pollVisibleReadings();
   });
-  Object.assign(actionNames,{wifi_restaurar_politica:'Restaurar política Wi-Fi',logs_terminal:'Configurar logs do terminal',sensor_estado:'Alterar aquisição de sensores',salvar_radio_satelite:'Salvar Wi-Fi'});
+  Object.assign(actionNames,{wifi_restaurar_politica:'Restaurar política Wi-Fi',sensor_estado:'Alterar aquisição de sensores',salvar_radio_satelite:'Salvar Wi-Fi'});
   async function refreshRadioSettings(target) {
     const radio=radioSettings[target];
     if(!await masterQuery(radio.query)){
@@ -1340,11 +1495,37 @@
   const reversePermissionButtons=document.querySelectorAll('[data-master-action="permitir_re"]');
   const automaticRearmMs=30000;
   const minimumRearmMs=5000;
+  const autoArmActive=6,autoArmExpired=7,autoArmDelayed=8,manualArmActive=9;
+  function autoArmInProgress(control){
+    return control?.estado_operacao===autoArmActive||control?.estado_operacao===autoArmDelayed;
+  }
   function isolatedDacAvailable(control=state.master.controle_remoto) {
     return control?.dac_isolado_habilitado ?? ((state.master.versao?.capacidades & CAP_ISOLATED_DAC) !== 0);
   }
   function needsArming(control) {
     return control?.parada_solicitada || control?.armamento_inicial_pendente;
+  }
+  function pendingArmingRun() {
+    return state.commandRuns.find(run => run.armPending === true);
+  }
+  function finishArmingRun(run, status, detail, tone) {
+    run.armPending = false;
+    updateRun(run, status, detail, tone);
+    message(detail, tone === 'good' ? 'success' : 'warning');
+  }
+  function observeArming(control, armed, startedAt) {
+    const run = pendingArmingRun();
+    if (!run || startedAt < run.armAcceptedAt || control.revisao === run.armRevision) return;
+    run.checkedAt = Date.now();
+    if (armed && control.dac_disponivel === true && [2, 3, 5].includes(control.estado_operacao)) {
+      document.querySelectorAll('.global-toast.emergency').forEach(toast => toast.remove());
+      finishArmingRun(run, 'Armamento confirmado', 'O Mestre confirmou o armamento.', 'good');
+    } else if (needsArming(control) && !autoArmInProgress(control)) {
+      const cut = (Number(control.ultimo_corte_rele) >>> 0) !== run.armBaselineCut
+        ? $('remote-relay-cut').textContent : '';
+      finishArmingRun(run, 'Armamento interrompido', cut ||
+        (control.parada_solicitada ? 'O Mestre informou parada ativa.' : 'O Mestre voltou ao estado desarmado.'), 'warn');
+    }
   }
   function armingBlock(control) {
     if (state.stopInFlight) return 'Confirmando a parada…';
@@ -1352,8 +1533,8 @@
     if (state.controlUnconfirmed) return 'Aguardando confirmação do estado do controle.';
     if (control.ota_em_andamento) {
       const ota = state.master.ota?.mestre;
-      if (masterOtaValidationActive(ota?.estado))
-        return (ota.estado===10?'Validando firmware':'Firmware em observação')+
+      if (ota?.estado===10)
+        return 'Validando firmware'+
           ' · '+number(ota.progresso_percentual,0)+'% desta etapa.';
       return 'Aguarde a atualização e a validação do firmware.';
     }
@@ -1384,6 +1565,20 @@
     if (control.dac_zero_confirmado === false) return 'Aguardando a confirmação de 0 V no DAC.';
     return '';
   }
+  const relayCutReasons=['pedal/ADC indisponível','MPU6050 inválido','odômetro ou encoders inválidos',
+    'parada de emergência','instalação ou validação OTA','falha no MCP4725',
+    'falha nas saídas de tração','intertravamento do controle'];
+  function renderRelayCut(raw){
+    const cut=Number(raw)>>>0;
+    const reason = cut === ((1 << 5) | (1 << 7))
+      ? 'referência do DAC não atualizada por ocupação do I²C'
+      : relayCutReasons.filter((_, bit) => cut & (1 << bit)).join(', ');
+    const text = cut ? 'Relé desligado: ' + reason + '.' : '';
+    $('remote-relay-cut').hidden=!text;
+    set('remote-relay-cut',text);
+    if(text&&state.lastRelayCut!==undefined&&state.lastRelayCut!==cut)message(text,'warning');
+    state.lastRelayCut=cut;
+  }
   function availability(){
     const capabilities=state.master.versao?.capacidades;
     const control=state.master.controle_remoto;
@@ -1394,30 +1589,50 @@
       const selected=reverseSupported&&(button.dataset.controlValue==='1')===control.reversao_permitida;
       button.setAttribute('aria-pressed',String(selected));
     }
-    set('reverse-permission-state',reverseSupported?control.reversao_permitida?'Ré permitida.':'Ré bloqueada.':Number.isFinite(capabilities)&&(capabilities&CAP_REVERSE_PERMISSION)===0?'Controle de ré indisponível neste firmware.':'Aguardando o Mestre.');
+    $('reverse-permission-state').hidden = reverseSupported;
+    set('reverse-permission-state', reverseSupported ? '' :
+      Number.isFinite(capabilities) && (capabilities & CAP_REVERSE_PERMISSION) === 0
+        ? 'Controle de ré indisponível neste firmware.'
+        : 'Aguardando o Mestre.');
+    const savedNetwork = $('wifi-saved');
+    const canSelectSavedNetwork = state.masterOnline && savedNetwork.dataset.confirmed === '1' && Boolean(savedNetwork.value);
+    savedNetwork.disabled = state.busy || !canSelectSavedNetwork;
     document.querySelectorAll('[data-master-action]').forEach(button=>{
       const action=button.dataset.masterAction,mask=Number(button.dataset.cap);
-      const supported=(capabilities&mask)===mask||(mask===CAP_CONTROL&&!!control)||(mask===CAP_DEVELOPER_SETTINGS&&!!developer);
+      const supported=action==='salvar_radio_satelite'
+        ? radioSettings[button.dataset.radioTarget].confirmed
+        : (capabilities&mask)===mask||(mask===CAP_CONTROL&&!!control)||(mask===CAP_DEVELOPER_SETTINGS&&!!developer);
       button.disabled=action==='parada_remota'?(!state.browserOnline||!!state.stopInFlight):state.busy||!state.masterOnline||!supported;
-      if(action==='sensor_estado'&&(!state.master.sensores?.controle_permitido||!button.dataset.sensorValue))button.disabled=true;
-      if(action==='logs_terminal'&&!state.master.logs_terminal)button.disabled=true;
+      if(action==='sensor_estado'){
+        const sensor=state.master.sensores,id=Number(button.dataset.sensorId);
+        const mask=id===255?(1<<(sensor?.versao_formato>=2?6:5))-1:1<<id;
+        button.disabled ||= !sensor?.controle_permitido||!button.dataset.sensorValue||
+          (button.dataset.sensorValue==='0'&&(sensor.pausaveis&mask)!==mask);
+      }
+      if(action==='wifi_conectar_salva'||action==='wifi_excluir_salva'||button.dataset.wifiSource==='saved')
+        button.disabled ||= !canSelectSavedNetwork;
+      if(action==='wifi_automatico')button.disabled ||= !$('wifi-auto').value;
+      if(action==='wifi_restaurar_principal')button.disabled ||= state.master.configuracao?.principal_alterada!==true;
       if(action==='permitir_re'&&!reverseSupported)button.disabled=true;
       if(action==='ajuste_desenvolvedor'&&(!developerEditable||!developerInputs.some(field=>field.dataset.edited)))button.disabled=true;
-      if(action==='salvar_radio_satelite'&&!radioSettings[button.dataset.radioTarget].confirmed)button.disabled=true;
       if(action.startsWith('autorizar_')&&masterOtaValidationActive(state.master.ota?.mestre?.estado))button.disabled=true;
     });
     $('developer-fields').disabled=!developerEditable||state.busy;
-    for(const radio of Object.values(radioSettings))
+    const buzzerConfigurable=state.masterOnline&&!!(capabilities&CAP_CONTINUOUS_BUZZER_TEST)&&!state.busy;
+    $('buzzer-test-frequency').disabled=!buzzerConfigurable;
+    $('buzzer-test-duration').disabled=!buzzerConfigurable;
+    for(const radio of Object.values(radioSettings)){
       radio.fieldset.disabled=state.busy||!state.masterOnline||!radio.confirmed;
+      radio.refresh.disabled=state.busy||!state.masterOnline;
+    }
     $('refresh-sensors').disabled=state.busy||!state.masterOnline||(capabilities&CAP_SENSORS)===0;
-    $('refresh-terminal-logs').disabled=state.busy||!state.masterOnline||(capabilities&CAP_TERMINAL_LOGS)===0;
     const rearm=document.querySelector('[data-master-action="liberar_parada_remota"]');
     const waitText=armingBlock(control);
     const wait=$('remote-rearm-wait');
     wait.hidden=!waitText;
     set('remote-rearm-wait',waitText);
     if(rearm){
-      rearm.disabled ||= !!waitText||!needsArming(control);
+      rearm.disabled ||= !!waitText||!needsArming(control)||autoArmInProgress(control)||Boolean(pendingArmingRun());
       rearm.title=waitText||'Solicitar armamento ao Mestre';
     }
     const sync=state.master.sincronizacao,syncButton=document.querySelector('[data-master-action="sincronizar_google"]');
@@ -1430,8 +1645,14 @@
     $('refresh-sync-state').disabled=state.busy||!state.masterOnline||(Number.isFinite(capabilities)&&(capabilities&CAP_SYNC)===0);
     $('refresh-simulator-state').disabled=state.busy||!state.masterOnline||(Number.isFinite(capabilities)&&(capabilities&CAP_SIMULATOR)===0);
     $('refresh-wifi-state').disabled=state.busy||!state.masterOnline;
-    const supported=Number.isFinite(capabilities)&&(capabilities&(128|256|512))!==0;
-    badge('master-command-status',state.masterChecked&&!state.masterOnline?'Mestre sem resposta':supported?'Comandos disponíveis':Number.isFinite(capabilities)?'Ações não anunciadas pelo mestre':'Aguardando resposta do mestre',state.masterChecked&&!state.masterOnline?'bad':supported?'good':'muted');
+    if (commandCardOpen('wifi-master')) renderWifiConnection();
+    const masterUnavailable = state.masterChecked && !state.masterOnline;
+    const noCommands = Number.isFinite(capabilities) && (capabilities & (128 | 256 | 512)) === 0;
+    $('master-command-status').hidden = !masterUnavailable && !noCommands;
+    if (masterUnavailable || noCommands) {
+      badge('master-command-status', masterUnavailable ? 'Mestre sem resposta' : 'Ações não anunciadas pelo mestre',
+        masterUnavailable ? 'bad' : 'muted');
+    }
   }
   function setField(id,newValue){const field=$(id);if(field&&!field.dataset.edited&&document.activeElement!==field)field.value=String(newValue);}
   const sensors=[
@@ -1439,75 +1660,106 @@
     ['MPU6050','Aceleração, rotação e temperatura'],
     ['Encoders','Pulsos e velocidade por roda'],
     ['INA228','Tensão, corrente e diagnóstico'],
-    ['Temperatura do ESP','Sensor interno do Mestre']
+    ['Temperatura do ESP','Sensor interno do Mestre'],
+    ['OLED SSD1306','Tela local do Mestre']
   ];
   const sensorNames=sensors.map(([name])=>name);
   $('sensor-list').insertAdjacentHTML('beforeend',sensors.map(([name,description],id)=>`
-    <li class="sensor-card">
+    <li${id===5?' hidden':''}>
       <details>
-        <summary><span><strong>${name}</strong><small id="sensor-glance-${id}">${description}</small></span><span id="sensor-state-${id}" class="badge muted">Sem consulta</span></summary>
-        <dl id="sensor-facts-${id}" class="sensor-facts" hidden></dl>
+        <summary class="sensor-line">
+          <span class="sensor-name"><strong>${name}</strong><small>${description}</small></span>
+          <span class="sensor-reading"><strong id="sensor-reading-${id}">—</strong><small id="sensor-reading-label-${id}"></small></span>
+          <span id="sensor-state-${id}" class="badge muted">Sem consulta</span>
+        </summary>
+        <div class="sensor-line-detail">
+          <dl id="sensor-facts-${id}" class="sensor-facts" hidden></dl>
+          <p class="sensor-detail-empty">Sem leitura disponível.</p>
+          <button type="button" class="button secondary" data-master-action="sensor_estado" data-sensor-id="${id}" data-cap="16384" disabled>Pausar</button>
+        </div>
       </details>
-      <button type="button" class="button secondary" data-master-action="sensor_estado" data-sensor-id="${id}" data-cap="16384" disabled>Pausar</button>
     </li>`).join(''));
-  const terminalSources=['Wi-Fi','Rádio Wi-Fi','OTA','Transporte OTA','Google e SD','Telemetria','Sensores','Comunicação UART','Comandos','Supervisão','Sinalização','Relatórios','Cartão SD','Odômetro','Aceleração','I²C','Simulador','Terminal'];
-  const terminalLevels=['Silenciado','Erros','Avisos','Informações'];
   function renderSensors(data){
     const ina=data.ina228,i2c=data.i2c;
+    const adcReading = Number.isInteger(data.adc_bruto) && data.adc_bruto >= 0 && data.adc_bruto <= 4095
+      ? String(data.adc_bruto).padStart(4, '0') : null;
     const encoder=reading=>number(reading?.contagem,0)+' contagens · '+format(value(reading,'velocidade_kmh'),'km/h',2);
     const axes=reading=>Array.isArray(reading)?reading.map((item,index)=>'XYZ'[index]+' '+number(item,0)).join(' · '):'Não disponível';
     const hex=reading=>Number.isInteger(reading)?'0x'+(reading>>>0).toString(16).toUpperCase():'Não disponível';
     const readings=[
-      [['Valor bruto',number(data.adc_bruto,0)]],
+      [['Valor bruto',adcReading]],
       [['Aceleração bruta',axes(data.acelerometro_bruto)],['Rotação bruta',axes(data.giroscopio_bruto)],['Temperatura',format(value(data,'temperatura_mpu_c'),'°C')]],
       [['Roda esquerda',encoder(data.esquerda)],['Roda direita',encoder(data.direita)]],
       [['Barramento',format(value(ina,'tensao_v'),'V',3)],['Corrente',format(value(ina,'corrente_a'),'A',3)],['Tensão no shunt',format(value(ina,'queda_shunt_mv'),'mV',3)],['Temperatura',format(value(ina,'temperatura_c'),'°C')],['Registro de diagnóstico',hex(ina?.diagnostico)]],
-      [['Temperatura interna',format(value(data,'temperatura_esp_c'),'°C')]]
+      [['Temperatura interna',format(value(data,'temperatura_esp_c'),'°C')]],
+      [['Endereço I²C',data.oled?.endereco?hex(data.oled.endereco):'Não detectado'],
+        ['Erros',number(data.oled?.erros,0)],['Último erro',data.oled?.ultimo_erro===0?'Nenhum':hex(data.oled?.ultimo_erro)]]
     ];
-    const highlights=[readings[0][0],readings[1][2],readings[2][0],readings[3][0],readings[4][0]];
+    const highlights=[readings[0][0],readings[1][2],readings[2][0],readings[3][0],readings[4][0],readings[5][0]];
+    const withDevices=data.versao_formato>=2;
     sensorNames.forEach((name,index)=>{
       const active=(data.ativos&(1<<index))!==0;
       const valid=active&&(data.validos&(1<<index))!==0;
+      const adcSample = index === 0 && active && adcReading !== null;
+      const showReading = index === 0 ? adcSample : valid;
       const button=document.querySelector('[data-sensor-id="'+index+'"]');
       const facts=$('sensor-facts-'+index);
-      badge('sensor-state-'+index,active?(valid?'Lendo':'Sem leitura'):'Pausado',active?(valid?'good':'warn'):'muted');
-      set('sensor-glance-'+index,valid?highlights[index].join(' · '):sensors[index][1]);
-      facts.hidden=!valid;
-      if(valid)renderDeviceFacts(facts,readings[index]);
+      if(index===5)button.closest('li').hidden=!withDevices;
+      badge('sensor-state-'+index,active?(valid?(index===5?'Disponível':'Lendo'):(index===5?'Indisponível':adcSample?'Sinal inválido':'Sem leitura')):'Pausado',active?(valid?'good':'warn'):'muted');
+      const [readingLabel, readingValue] = highlights[index];
+      set('sensor-reading-'+index, showReading ? readingValue : '—');
+      set('sensor-reading-label-'+index, showReading ? readingLabel : '');
+      facts.hidden=!showReading&&index!==5;
+      if(showReading||index===5)renderDeviceFacts(facts,readings[index]);
       button.dataset.sensorValue=active?'0':'1';
       button.textContent=active?'Pausar':'Retomar';
       button.setAttribute('aria-label',button.textContent+' '+name);
     });
-    set('sensor-status','Consultado às '+timeOf(Date.now())+(data.controle_permitido?'':' · Somente leitura com atuação física habilitada'));
+    $('sensor-permission-fields').hidden=!withDevices;
+    const sensorNote=!data.controle_permitido?' · Somente leitura':withDevices&&(data.pausaveis&5)!==5?' · Desarme para pausar pedal ou encoders':'';
+    set('sensor-status','Consultado às '+timeOf(Date.now())+sensorNote);
     set('sensor-i2c',i2c?number(i2c.erros,0)+' erros':'Sem diagnóstico');
     const busFacts=$('sensor-i2c-facts');
     busFacts.hidden=!i2c;
     if(i2c)renderDeviceFacts(busFacts,[['Operações bem-sucedidas',number(i2c.operacoes_ok,0)],['Erros',number(i2c.erros,0)],['Sondagens bem-sucedidas',number(i2c.sondagens_ok,0)],['Endereços ausentes',number(i2c.enderecos_ausentes,0)],['Último erro',i2c.ultimo_erro===0?'Nenhum':hex(i2c.ultimo_erro)]]);
   }
   const controlGears = ['Nenhuma', 'L', 'M', 'H'];
+  function setSensorReadout(id, reading) {
+    set(id, reading ?? 'Sem leitura');
+    $(id).classList.toggle('is-unavailable', reading === null || reading === undefined);
+  }
+  function renderReverseState(stale) {
+    const control = state.masterOnline && !state.controlUnconfirmed &&
+      Date.now() - state.lastControlAt <= 5000 ? state.master.controle_remoto : null;
+    const selected = control?.partida_concluida === true &&
+      typeof control.reversao_solicitada === 'boolean' ? control.reversao_solicitada : null;
+    setSensorReadout('sensor-reverse-selected', selected === null ? null :
+      selected ? 'Selecionada' : 'Não selecionada');
+
+    const indicator = $('gear-reverse');
+    indicator.hidden = selected !== true || stale || state.telemetry.simulado;
+    if (!indicator.hidden) {
+      const enabled = control.reversao_acionar_solicitado === true;
+      const label = enabled ? 'Reversão ativada' : 'Ré selecionada';
+      if (indicator.textContent !== label) badge('gear-reverse', label, enabled ? 'good' : 'warn');
+    }
+  }
   function renderControlSensors(control) {
     const selectorsAvailable = control?.partida_concluida === true && control.atuacao_habilitada === true;
     const gear = selectorsAvailable ? controlGears[control.faixa_marcha_fisica] : null;
-    const selectedReverse = selectorsAvailable ? control.reversao_solicitada : null;
-    const reverseCommand = selectorsAvailable ? control.reversao_acionar_solicitado : null;
-    set('sensor-gear-selected', gear ?? 'Não disponível');
-    set('sensor-direction-selected', typeof selectedReverse === 'boolean' ? (selectedReverse ? 'Ré' : 'Frente') : 'Não disponível');
-    set('sensor-reverse-command', typeof reverseCommand === 'boolean' ? (reverseCommand ? 'Acionado' : 'Inativo') : 'Não disponível');
+    setSensorReadout('sensor-gear-selected', gear);
 
     const pedal = control?.pedal_disponivel === true ? value(control, 'tensao_pedal_mv', 1000) : null;
     const dacAvailable = control?.dac_disponivel === true;
     const reference = dacAvailable ? value(control, 'tensao_dac_mv', 1000) : null;
-    const readings = [];
-    if (pedal !== null) readings.push('Pedal ' + format(pedal, 'V', 3));
-    if (reference !== null) readings.push('DAC ref. ' + format(reference, 'V', 3));
-    set('sensor-throttle-glance', readings.join(' · ') || 'ADC do pedal · MCP4725');
-    badge('sensor-throttle-state', ['Sem leitura', 'Leitura parcial', 'Lendo'][readings.length],
-          ['muted', 'warn', 'good'][readings.length]);
-    set('sensor-pedal-voltage', format(pedal, 'V', 3));
+    const readingCount = Number(pedal !== null) + Number(reference !== null);
+    badge('sensor-throttle-state', ['Sem leitura', 'Leitura parcial', 'Lendo'][readingCount],
+          ['muted', 'warn', 'good'][readingCount]);
+    setSensorReadout('sensor-pedal-voltage', pedal === null ? null : format(pedal, 'V', 3));
     set('sensor-pedal-position', format(pedal === null ? null : value(control, 'acelerador_lido_decimos_percentual', 10), '%'));
     set('sensor-pedal-allowed', format(value(control, 'acelerador_permitido_decimos_percentual', 10), '%'));
     set('sensor-dac-state', dacAvailable ? 'Disponível' : control?.dac_disponivel === false ? 'Indisponível' : 'Sem leitura');
-    set('sensor-dac-reference', format(reference, 'V', 3));
+    setSensorReadout('sensor-dac-reference', reference === null ? null : format(reference, 'V', 3));
     const zero = dacAvailable ? control.dac_zero_confirmado : null;
     set('sensor-dac-zero', typeof zero === 'boolean' ? zero ? 'Sim' : 'Não' : 'Não disponível');
   }
@@ -1516,6 +1768,8 @@
     const limit=values?.[29], throttle=values?.[28], range=values?.[9], margin=values?.[10], samples=values?.[11];
     if(![limit,throttle,range,margin,samples].every(Number.isInteger))return 'Aguardando ajustes do Mestre.';
     if(limit===0||throttle===0)return 'Tração bloqueada por limite em zero.';
+    if (values.slice(41, 44).some(speed => speed > limit))
+      return 'A redução progressiva e a retomada acompanham o teto da marcha em uso. Confira os tetos em Perfis de marcha.';
     // Reproduz os limites efetivos de LimitadorVelocidade::calcular_teto, em centésimos de km/h.
     const effectiveRange=Math.min(range,Math.max(1,Math.floor(limit/3)));
     const effectiveMargin=Math.min(margin,Math.max(1,Math.floor(effectiveRange/2)));
@@ -1531,7 +1785,7 @@
       const field=$('developer-value-'+id);
       field.disabled=!disponivel;
       if (disponivel) setField(field.id, data.valores[id]/scale);
-      else if(id===36){
+      else {
         field.value='';
         delete field.dataset.edited;
       }
@@ -1539,52 +1793,34 @@
     set('developer-status', state.developerUnconfirmed ? 'Valores indisponíveis.' :
       data.edicao_permitida ? 'Edição disponível' : 'Desarme o veículo e aguarde o fim da OTA para editar.');
     set('developer-limiter-state',limiterSettingsSummary(data.valores));
+    const gearSpeeds = data.valores?.slice(41, 44);
+    const reference = data.valores?.[29];
+    if (gearSpeeds?.length !== 3 || !Number.isInteger(reference)) {
+      set('developer-gear-ceilings', 'Perfis de marcha indisponíveis nesta consulta.');
+    } else if (reference === 0) {
+      set('developer-gear-ceilings', 'Tração bloqueada pela referência de 0 km/h no Controle.');
+    } else {
+      const ceilings = gearSpeeds.map((speed, index) =>
+        developerGears[index + 1] + ' ' + format(Math.max(reference, speed) / 100, 'km/h', 2));
+      set('developer-gear-ceilings', 'Tetos em frente com a referência salva · ' + ceilings.join(' · '));
+    }
   }
-  function showTerminalLogOptions(){
-    const type=Number($('terminal-log-type').value),source=Number($('terminal-log-source').value);
-    const data=state.master.logs_terminal;
-    $('terminal-log-source-field').hidden=type!==3;
-    const options=type===1?['Restaurar níveis','Apenas avisos NEXUS']:type===2?['Desativadas','Ativadas']:terminalLevels;
-    const current=type===1?Number(data?.apenas_avisos_projeto):type===2?Number(data?.cores):type===3?data?.fontes?.find(item=>item.id===source)?.nivel:data?.nivel_global;
-    $('terminal-log-value').replaceChildren(...options.map((label,index)=>new Option(label,index,false,index===current)));
+  async function refreshSensors(){
+    const capabilities=state.master.versao?.capacidades??(await masterQuery('versao'))?.capacidades;
+    if(!Number.isFinite(capabilities)){set('sensor-status','Mestre sem resposta.');return;}
+    if((capabilities&CAP_SENSORS)===0){set('sensor-status','Atualize o firmware do mestre para usar.');return;}
+    if(!await masterQuery('sensores')){
+      delete state.master.sensores;
+      set('sensor-status','Sem resposta · dados anteriores.');
+      availability();
+    }
+    if(commandCardOpen('sensor-command')&&!state.stopInFlight&&(capabilities&CAP_CONTROL)!==0)await refreshControlState();
   }
-  function renderTerminalLogs(data){
-    set('terminal-log-status',(terminalLevels[data.nivel_global]??'—')+' · '+(data.apenas_avisos_projeto?'Perfil NEXUS ativo':'Perfil normal')+' · Cores '+(data.cores?'ativas':'desativadas'));
-    const rows=(data.fontes||[]).map(source=>{
-      const li=document.createElement('li'),name=document.createElement('strong'),level=document.createElement('span');
-      name.textContent=terminalSources[source.id]??('Fonte '+source.id);
-      level.textContent=terminalLevels[source.nivel_efetivo]??'—';
-      li.append(name,level);
-      return li;
-    });
-    $('terminal-log-levels').replaceChildren(...rows);
-    showTerminalLogOptions();
-  }
-  $('terminal-log-source').replaceChildren(...terminalSources.map((name,index)=>new Option(name,index)));
-  $('terminal-log-type').addEventListener('change',showTerminalLogOptions);
-  $('terminal-log-source').addEventListener('change',showTerminalLogOptions);
-  showTerminalLogOptions();
-  for(const [panel,button,query,cap,status] of [
-    ['sensor-command','refresh-sensors','sensores',CAP_SENSORS,'sensor-status'],
-    ['terminal-logs','refresh-terminal-logs','logs_terminal',CAP_TERMINAL_LOGS,'terminal-log-status']
-  ]){
-    const refresh=async()=>{
-      const capabilities=state.master.versao?.capacidades??(await masterQuery('versao'))?.capacidades;
-      if(!Number.isFinite(capabilities)){set(status,'Mestre sem resposta.');return;}
-      if((capabilities&cap)===0){set(status,'Atualize o firmware do mestre para usar.');return;}
-      if(!await masterQuery(query)){
-        delete state.master[query];
-        set(status,'Sem resposta · dados anteriores.');
-        availability();
-      }
-      if(query==='sensores'&&commandCardOpen('sensor-command')&&!state.stopInFlight&&(capabilities&CAP_CONTROL)!==0)await refreshControlState();
-    };
-    $(button).addEventListener('click',refresh);
-    $(panel).addEventListener('toggle',()=>{if($(panel).open)refresh();});
-  }
+  $('refresh-sensors').addEventListener('click',refreshSensors);
+  $('sensor-command').closest('[data-command-view]').addEventListener('commandenter',refreshSensors);
   const taskStates=['Executando','Pronta','Bloqueada','Suspensa','Excluída'];
-  const taskPageSize=5;
   const taskBatchSize=3;
+  const taskPageSize=4*taskBatchSize;
   let taskPage,taskPageLoading=false;
   async function readMasterTaskPage(start){
     // Cada resposta UART traz até três tarefas. A página web usa uma só coleta.
@@ -1621,12 +1857,27 @@
       if((capabilities&CAP_MASTER_TASKS)===0)throw Error('Atualize o firmware do mestre para consultar tarefas.');
       const data=await remote(()=>readMasterTaskPage(start));
       const rows=data.tarefas.map(task=>{
-        const row=document.createElement('li'),info=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('p');
+        const row=document.createElement('li');
+        const info=document.createElement('div'),name=document.createElement('strong'),detail=document.createElement('small');
         name.textContent=task.nome;
-        detail.textContent=[taskStates[task.estado]??'Estado indeterminado','Prioridade '+task.prioridade,Number.isInteger(task.nucleo)&&task.nucleo>=0?'Núcleo '+task.nucleo:'Núcleo livre',task.cpu_valida?'CPU '+number(task.cpu_decimos/10)+'%':'CPU —','Pilha livre '+number(task.pilha_minima_livre_bytes,0)+' B de '+number(task.pilha_reservada_bytes,0)+' B'].join(' · ');
-        info.append(name,detail);row.append(info);return row;
+        const core=Number.isInteger(task.nucleo)&&task.nucleo>=0?'Núcleo '+task.nucleo:'Núcleo livre';
+        detail.textContent=core+' · Prioridade '+task.prioridade;
+        info.append(name,detail);
+        const status=document.createElement('span');
+        status.className='task-row-state';
+        status.textContent=taskStates[task.estado]??'Indeterminado';
+        const metric=(label,text)=>{
+          const cell=document.createElement('span'),caption=document.createElement('small'),reading=document.createElement('span');
+          cell.className='task-row-metric';caption.textContent=label;reading.textContent=text;
+          cell.append(caption,reading);return cell;
+        };
+        const stack=number(task.pilha_minima_livre_bytes,0)+' B'+(task.pilha_reservada_bytes>0?' / '+number(task.pilha_reservada_bytes,0)+' B':'');
+        row.append(info,status,metric('CPU',task.cpu_valida?number(task.cpu_decimos/10)+'%':'—'),metric('Pilha livre',stack));
+        return row;
       });
-      $('master-task-list').replaceChildren(...rows);
+      const list=$('master-task-list');
+      list.previousElementSibling.hidden=!rows.length;
+      list.replaceChildren(...rows);
       set('master-task-status',rows.length?(data.inicio+1)+'–'+(data.inicio+rows.length)+' de '+data.total+' tarefas':'Nenhuma tarefa.');
       taskPage=data;
     }catch(error){
@@ -1639,34 +1890,40 @@
       next.disabled=!taskPage||taskPage.inicio+taskPage.tarefas.length>=taskPage.total;
     }
   }
-  $('master-task-first').addEventListener('click',()=>loadMasterTasks());
+  $('master-task-first').addEventListener('click',()=>loadMasterTasks(taskPage?.inicio??0));
   $('master-task-previous').addEventListener('click',()=>loadMasterTasks(Math.max(0,taskPage.inicio-taskPageSize)));
   $('master-task-next').addEventListener('click',()=>loadMasterTasks(taskPage.inicio+taskPageSize));
-  $('master-tasks').addEventListener('toggle',()=>{if($('master-tasks').open&&!taskPage)loadMasterTasks();});
-  const otaMasterStates=['Desabilitado','Inicializando','Aguardando rede','Verificando','Atualizado','Aguardando autorização','Baixando','Aplicado','Cancelado','Falha','Validando firmware','Em observação','Firmware validado','Falha na validação','Voltou à versão anterior'];
-  const otaSatelliteStates=['Desconhecido','Indisponível','Não suportado','Atualizado','Aguardando autorização','Transferindo','Reiniciando','Concluído','Cancelado','Falha','Em observação','Versão em execução','Voltou à versão anterior'];
+  $('master-tasks').closest('[data-command-view]').addEventListener('commandenter',()=>{
+    if(!taskPage)loadMasterTasks();
+  });
+  const otaMasterStates=['Desabilitado','Inicializando','Aguardando rede','Verificando','Atualizado','Aguardando autorização','Baixando','Aplicado','Cancelado','Falha','Validando firmware','Em observação','Firmware validado','Falha na validação','Voltou à versão anterior','Wi-Fi indisponível'];
+  const otaSatelliteStates=['Desconhecido','Indisponível','Não suportado','Atualizado','Aguardando autorização','Transferindo','Reiniciando','Concluído','Cancelado','Falha','Em observação','Versão em execução','Voltou à versão anterior','Validando firmware'];
   const otaTargets=['Nenhum','Todos','Mestre','Equipe','Visitantes'];
   function masterOtaValidationActive(code){return code===10||code===11;}
+  function satelliteOtaValidationActive(code){return code===10||code===13;}
   function otaTone(code,satellite){
     if(code===9||(satellite?code===12:code===13||code===14))return 'bad';
     if(satellite ? code===3||code===7 : code===4||code===7||code===12)return 'good';
-    if(satellite ? code===4||code===5||code===6||code===10 : code===2||code===3||code===5||code===6||masterOtaValidationActive(code))return 'warn';
+    if(satellite ? code===4||code===5||code===6||satelliteOtaValidationActive(code) : code===2||code===3||code===5||code===6||code===15||masterOtaValidationActive(code))return 'warn';
     return 'muted';
   }
   function renderOtaState(data){
     const detailed=!!(data.mestre&&data.equipe&&data.visitantes);
     const general=otaMasterStates[data.estado]||'Estado desconhecido';
     const target=otaTargets[data.alvo]||'Não informado';
-    set('ota-command-state','Estado geral: '+general+' · alvo ativo: '+target+'.'+(Number.isFinite(data.falhas)?' Falhas registradas: '+data.falhas+'.':''));
+    if ($('ota-command-state').textContent !== general) badge('ota-command-state', general, otaTone(data.estado, false));
+    set('ota-active-target', target);
+    set('ota-failure-count', Number.isFinite(data.falhas) ? number(data.falhas, 0) : '—');
     const validation=$('ota-master-validation'), masterCode=data.mestre?.estado;
     const notices={
-      10:['warning','Mestre validando o novo firmware. O armamento fica bloqueado até o fim da observação.'],
-      11:['warning','Firmware confirmado. O Mestre ainda está em observação e mantém a tração desarmada.'],
-      12:['success','Validação pós-OTA concluída. O armamento manual já pode ser solicitado quando as condições de segurança forem atendidas.'],
+      10:['warning','Validação do novo firmware. O armamento aguarda a confirmação da imagem.'],
+      11:['success','Firmware confirmado. Observação em segundo plano.'],
+      12:['success','Validação e observação do firmware concluídas.'],
       13:['error','O Mestre falhou ao validar o firmware. A tração continua desarmada.'],
       14:['error','O Mestre voltou à versão anterior após a atualização. Confira a versão em uso.'],
+      15:['warning','OTA adiada. O Mestre tentará novamente na próxima verificação.'],
     };
-    const notice=notices[masterCode];
+    const notice=notices[masterCode]||notices[data.estado];
     validation.hidden=!notice;
     if(notice){validation.dataset.tone=notice[0];set('ota-master-validation',notice[1]);}
     const items=detailed?[
@@ -1676,16 +1933,28 @@
     ]:[{name:'Estado informado pelo mestre',value:data,satellite:false}];
     const root=$('ota-targets');root.replaceChildren();
     items.forEach(item=>{
-      const row=document.createElement('article'),head=document.createElement('div'),name=document.createElement('strong'),status=document.createElement('span'),versions=document.createElement('p'),progress=document.createElement('div'),fill=document.createElement('span');
+      const row=document.createElement('article'),head=document.createElement('div'),name=document.createElement('h3'),status=document.createElement('span'),versions=document.createElement('dl'),progress=document.createElement('div'),fill=document.createElement('span');
       const code=Number(item.value.estado),states=item.satellite?otaSatelliteStates:otaMasterStates;
-      const percent=Number(item.value.progresso_percentual),validPercent=Number.isFinite(percent)?Math.max(0,Math.min(100,percent)):0;
+      const percent=item.value.progresso_percentual;
+      const hasPercent=Number.isFinite(percent)&&percent>=0&&percent<=100;
+      const phase=item.satellite?satelliteOtaValidationActive(code):masterOtaValidationActive(code);
+      const showProgress=hasPercent&&(phase||percent>0||code===(item.satellite?5:6));
       row.className='ota-target';head.className='ota-target-head';name.textContent=item.name;status.className='badge '+otaTone(code,item.satellite);status.textContent=states[code]||'Estado '+code;
-      versions.className='ota-versions';versions.textContent='Atual: '+(item.value.versao_atual||'não informada')+' · Disponível: '+(item.value.versao_disponivel||'não informada');
-      progress.className='ota-progress';progress.setAttribute('role','progressbar');progress.setAttribute('aria-label','Progresso OTA de '+item.name);progress.setAttribute('aria-valuemin','0');progress.setAttribute('aria-valuemax','100');progress.setAttribute('aria-valuenow',String(validPercent));fill.style.width=validPercent+'%';progress.append(fill);
+      versions.className='ota-versions';
+      renderDeviceFacts(versions, [
+        ['Versão em uso', item.value.versao_atual || 'Não informada'],
+        ['Versão disponível', item.value.versao_disponivel || 'Não informada'],
+      ]);
+      progress.className='ota-progress';progress.hidden=!showProgress;
+      if(showProgress){
+        progress.setAttribute('role','progressbar');progress.setAttribute('aria-label','Progresso OTA de '+item.name);
+        progress.setAttribute('aria-valuemin','0');progress.setAttribute('aria-valuemax','100');
+        progress.setAttribute('aria-valuenow',String(percent));fill.style.width=percent+'%';progress.append(fill);
+      }
       const measure=document.createElement('small');
-      measure.textContent=!item.satellite&&masterOtaValidationActive(code)
-        ? number(validPercent,0)+'% desta etapa'
-        : Number.isFinite(percent)&&(validPercent>0||code===(item.satellite?5:6)||code===7)?number(validPercent,1)+'%':'Sem transferência ativa';
+      measure.textContent=phase?(hasPercent?number(percent,0)+'% desta etapa':'Progresso indisponível')
+        :showProgress?number(percent,1)+'%':'';
+      measure.hidden=!measure.textContent;
       head.append(name,status);row.append(head,versions,progress,measure);root.append(row);
     });
     const checked=Date.now();
@@ -1693,9 +1962,10 @@
     const run=state.commandRuns.find(item=>item.followOta&&item.status!=='Falhou'&&item.status!=='Sem resposta');
     if(run&&run.responses.length){
       const progressText=items.map(item=>{const current=(item.satellite?otaSatelliteStates:otaMasterStates)[item.value.estado]||'desconhecido';return item.name+': '+current+(Number(item.value.progresso_percentual)>0?' '+number(item.value.progresso_percentual,1)+'%':'');}).join(' · ');
-      const active=masterOtaValidationActive(masterCode)||[2,3,6].includes(Number(data.estado))||items.some(item=>item.satellite&&[5,6,10].includes(Number(item.value.estado)));
+      const active=masterOtaValidationActive(masterCode)||[2,3,6].includes(Number(data.estado))||items.some(item=>item.satellite&&[5,6,10,13].includes(Number(item.value.estado)));
       const failed=masterCode===13||masterCode===14||Number(data.estado)===9||items.some(item=>Number(item.value.estado)===9||(item.satellite&&Number(item.value.estado)===12));
-      run.checkedAt=checked;run.status=failed?'Falha observada':active?'OTA em andamento':'Estado OTA';run.tone=failed?'bad':active?'warn':'good';
+      const deferred=Number(data.estado)===15;
+      run.checkedAt=checked;run.status=failed?'Falha observada':active?'OTA em andamento':deferred?'OTA adiada':'Estado OTA';run.tone=failed?'bad':active||deferred?'warn':'good';
       run.text='Estado atual do mestre: '+general+'. '+progressText+'. Esta leitura mostra o estado observado após a solicitação.';
       renderMasterCommandHistory();
     }
@@ -1714,10 +1984,11 @@
     else if(started>0&&finished>=started){
       const success=data.ultimo_resultado_sincronizacao===0;
       label=success?'Concluída':'Falhou';kind=success?'good':'bad';
-      summary=success?(total===0?'Nenhum arquivo pendente na última execução.':'Última sincronização concluída; '+data.arquivos_ultima_sincronizacao+' arquivo(s) confirmados pelo Google.'):'A última sincronização terminou com erro. Os arquivos não confirmados permanecem pendentes.';
+      summary=success?(total===0?'Nenhum arquivo pendente na última execução.':'Última sincronização concluída; '+data.arquivos_ultima_sincronizacao+' arquivo(s) confirmados pelo Google.'):'A última sincronização terminou com erro. Consulte o resultado abaixo.';
     }
     badge('sync-badge',label,kind);
-    set('sync-summary',summary+' Pendentes no SD: '+(Number(data.arquivos_pendentes)||0)+'.');
+    const log=data.falha_log_sd?' O Mestre informou falha ao gravar o log de diagnóstico no SD.':'';
+    set('sync-summary',summary+' Pendentes no SD: '+(Number(data.arquivos_pendentes)||0)+'.'+log);
     set('sync-files',done+' / '+total);
     set('sync-current',activeFile?data.arquivo_em_upload||'Preparando arquivo':'Nenhum arquivo em envio');
     set('sync-bytes',activeFile?bytes(sent)+' / '+bytes(size):'Sem transferência ativa');
@@ -1737,9 +2008,32 @@
       updateRun(run,success?'Concluída':'Falhou',success?summary:'A sincronização terminou com '+(data.ultimo_resultado_nome||'erro '+data.ultimo_resultado_sincronizacao)+'. '+(Number(data.arquivos_pendentes)||0)+' arquivo(s) ainda pendente(s).',success?'good':'bad');
     }else updateRun(run,'Preparando','O mestre aceitou a solicitação; a tarefa ainda não informou o resultado final.','warn');
   }
-  function updateMasterUI(consult,data){
+  function renderWifiConnection(){
+    const data = state.masterOnline ? state.master.wifi : undefined;
+    let label = 'Aguardando o Mestre', tone = 'muted', note = '';
+    if (state.masterChecked && !state.masterOnline) {
+      label = 'Mestre sem resposta'; tone = 'bad';
+      note = 'O painel precisa da resposta do Mestre para consultar o Wi-Fi.';
+    } else if (data === null) {
+      label = 'Estado sem confirmação'; tone = 'warn';
+      note = 'Atualize o estado para consultar a conexão novamente.';
+    } else if (data?.conectado) {
+      label = 'Conectado'; tone = 'good';
+    } else if (data?.radio_ativo) {
+      label = 'Rádio ligado'; tone = 'warn';
+      note = 'Aguardando conexão com uma rede externa.';
+    } else if (data) {
+      label = 'Rádio desligado';
+      note = 'O rádio externo fica em repouso entre sincronizações, atualizações e testes de rede.';
+    }
+    if ($('wifi-command-state').textContent !== label) badge('wifi-command-state', label, tone);
+    set('wifi-connected-network', data?.conectado ? data.rede || 'Rede não identificada' : '—');
+    set('wifi-signal', data?.conectado && Number.isFinite(data.rssi_dbm) ? data.rssi_dbm + ' dBm' : '—');
+    set('wifi-channel', data?.conectado && data.canal > 0 ? 'Canal ' + data.canal : '');
+    set('wifi-connection-note', note);
+  }
+  function updateMasterUI(consult,data,startedAt){
     if(consult==='sensores')renderSensors(data);
-    if(consult==='logs_terminal')renderTerminalLogs(data);
     if(consult==='ajustes_desenvolvedor')renderDeveloperSettings(data);
     for(const radio of Object.values(radioSettings))if(consult===radio.query)renderRadioSettings(radio,data);
     if(consult==='versao'){
@@ -1748,14 +2042,12 @@
       if(Number.isFinite(data.capacidades)&&(data.capacidades&CAP_SYNC)===0){badge('sync-badge','Não suportado','muted');set('sync-summary','O firmware atual do mestre não informa o andamento da sincronização. Atualize o mestre para habilitar esse acompanhamento.');set('sync-checked','Consulta detalhada indisponível neste mestre.');}
     }
     if(consult==='configuracao'){
-      set('report-state',data.relatorios_pausados?'Pausados':'Ativos');
-      document.querySelector('[data-master-action="alternar_relatorios"]').textContent=data.relatorios_pausados?'Retomar relatórios':'Pausar relatórios';
-      const group=Number($('report-group').value);
-      if(Array.isArray(data.intervalos_relatorios_ms))setField('report-interval',data.intervalos_relatorios_ms[group]);
       setField('ota-interval',data.intervalo_ota_minutos);
       setField('telemetry-ota-interval',data.intervalo_telemetria_ota_ms);
       setField('wifi-auto',data.wifi_automatico?'1':'0');
-      set('wifi-primary-current',data.rede_principal?'Principal atual: '+data.rede_principal+(data.principal_alterada?' · definida pelo usuário':' · padrão do firmware'):'Nenhuma rede principal configurada.');
+      set('wifi-primary-current',data.rede_principal||'Sem rede configurada');
+      set('wifi-primary-source', data.rede_principal && typeof data.principal_alterada === 'boolean'
+        ? data.principal_alterada ? 'Definida pelo painel' : 'Padrão do firmware' : '');
       setField('wifi-attempts',data.tentativas_wifi);
       setField('wifi-attempt-time',data.tempo_tentativa_wifi_ms/1000);
       setField('wifi-retry-interval',data.intervalo_tentativas_wifi_ms/1000);
@@ -1766,29 +2058,45 @@
     if(consult==='controle_remoto'){
       state.controlUnconfirmed=false;
       renderControlSensors(data);
+      renderRelayCut(data.ultimo_corte_rele);
       const isolated=isolatedDacAvailable(data);
-      const armed=(data.atuacao_habilitada===true||isolated)&&!needsArming(data)&&!data.corte_por_rele_solicitado&&!data.ota_em_andamento&&data.partida_concluida!==false;
-      const controlStatus=data.ota_em_andamento?'Atualização ou validação de firmware':data.partida_concluida===false?'Inicializando Mestre':data.parada_solicitada?'Parada ativa':data.armamento_inicial_pendente?'Carro desarmado':armed?(isolated?'DAC armado':'Carro armado'):'Controle bloqueado';
-      controlNotice(controlStatus, data.parada_solicitada?'emergency':armed?'info':'warning');
-      const actuationLabel=(data.dac_disponivel?'DAC disponível':'DAC indisponível')+' · '+(data.atuacao_habilitada?'Tração disponível':'Tração desabilitada');
-      badge('actuation-status',actuationLabel,data.atuacao_habilitada?'good':'muted');
+      const autoArming=autoArmInProgress(data);
+      const manualArming=data.estado_operacao===manualArmActive;
+      const autoExpired=data.estado_operacao===autoArmExpired;
+      const autoDelayed=data.estado_operacao===autoArmDelayed;
+      const armed=(data.atuacao_habilitada===true||isolated)&&!autoArming&&!manualArming&&!needsArming(data)&&!data.corte_por_rele_solicitado&&!data.ota_em_andamento&&data.partida_concluida!==false;
+      const autoArmStatus=autoDelayed?'Armamento pendente. Confira as condições abaixo.':'Tentando armar automaticamente';
+      const verifyingSensor=armed&&Boolean(data.bloqueios&((1<<2)|(1<<6)));
+      const zeroLimit=armed&&!isolated&&Boolean(data.bloqueios&(1<<1));
+      const controlStatus=data.ota_em_andamento?'Atualização ou validação de firmware':data.partida_concluida===false?'Inicializando Mestre':data.parada_solicitada?'Parada ativa':autoArming?autoArmStatus:manualArming?'Armamento em andamento':autoExpired?'Armamento automático expirou. Confira as condições e arme manualmente.':data.armamento_inicial_pendente?'Carro desarmado':verifyingSensor?'Sensor em verificação · acelerador bloqueado':zeroLimit?'Relé energizado · limite em zero':armed?(isolated?'DAC armado':'Carro armado'):'Controle bloqueado';
+      observeArming(data, armed, startedAt);
+      if(autoDelayed&&!state.autoArmDelayed)message('Armamento automático pendente. Confira as condições na aba Controle.','warning');
+      if(autoExpired&&!state.autoArmExpired)message('Armamento automático expirou. Confira a aba Controle.','warning');
+      state.autoArmDelayed=autoDelayed;
+      state.autoArmExpired=autoExpired;
+      controlNotice(controlStatus, data.parada_solicitada?'emergency':armed&&!verifyingSensor?'info':'warning');
+      $('actuation-status').hidden = data.dac_disponivel !== false;
       const armLabel=armed&&data.estado_operacao===5?'Limitando velocidade':controlStatus;
-      badge('vehicle-arm-badge',armLabel,armed?'good':data.parada_solicitada||data.ota_em_andamento?'bad':'warn');
+      badge('vehicle-arm-badge',armLabel,armed&&!verifyingSensor?'good':data.parada_solicitada||data.ota_em_andamento?'bad':'warn');
       set('remote-gear-physical',controlGears[data.faixa_marcha_fisica]||'Desconhecida');
       set('remote-gear-current',data.corte_por_rele_solicitado?'Bloqueada':controlGears[data.faixa_marcha_solicitada]||'Desconhecida');
       set('remote-gear-limit-current',controlGears[data.faixa_marcha_maxima]||'Desconhecida');
-      set('remote-reverse-current',data.reversao_solicitada?'Ré':'Frente');
       set('remote-speed-current',format(value(data,'velocidade_maxima_centesimos_kmh',100),'km/h',2));
+      set('remote-speed-effective',format(value(data,'teto_velocidade_centesimos_kmh',100),'km/h',2));
       set('remote-throttle-max-current',format(value(data,'acelerador_maximo_decimos_percentual',10),'%',1));
       for (const [id,scale,,key] of Object.values(controlFields)) {
         const reading=value(data,key,scale);
         if(reading!==null)setField(id,reading);
       }
-      set('remote-stop-current',data.parada_solicitada?'Ativa'+(data.parada_restante_ms?' · '+Math.ceil(data.parada_restante_ms/1000)+' s':''):'Inativa'+(data.corte_por_rele_solicitado?' · corte mantido':''));
-      document.querySelector('.remote-stop-reading')?.classList.toggle('is-stopped',!!data.parada_solicitada);
+      const stopActive = data.parada_solicitada === true;
+      const remaining = stopActive && data.parada_restante_ms > 0 ? ' · '+Math.ceil(data.parada_restante_ms/1000)+' s' : '';
+      set('remote-stop-current', stopActive ? 'Ativa'+remaining : data.parada_solicitada === false ? 'Inativa' : '—');
+      set('remote-relay-current', data.corte_por_rele_solicitado === true ? 'Solicitado' :
+        data.corte_por_rele_solicitado === false ? 'Sem solicitação' : '—');
+      $('remote-stop-current').parentElement.classList.toggle('is-stopped', stopActive);
       document.querySelectorAll('[data-master-action="limite_marcha"]').forEach(button=>
         button.setAttribute('aria-pressed',String(Number(button.dataset.controlValue)===data.faixa_marcha_maxima)));
-      set('remote-checked','Estado consultado às '+timeOf(Date.now())+' · revisão '+data.revisao);
+      $('remote-reading-warning').hidden = true;
     }
     if(consult==='simulador'){
       simulatorSourceButtons.forEach(button=>button.setAttribute('aria-pressed',String((button.dataset.sourceValue==='1')===data.ativo)));
@@ -1797,8 +2105,11 @@
       set('simulator-checked','Estado confirmado no mestre às '+new Date().toLocaleTimeString('pt-BR')+'. A alteração via web é temporária e se perde ao reiniciar.');
       observeOperationalRun(consult,data);
     }
-    if(consult==='wifi')set('wifi-command-state',data.conectado?'Rede externa ativa: '+(data.rede||'rede não identificada')+' · sinal '+data.rssi_dbm+' dBm':data.radio_ativo?'Wi-Fi externo ligado; ainda sem conexão confirmada.':'Wi-Fi externo desligado. Isso é normal fora das sessões de OTA e Google.');
     if(consult==='wifi'||consult==='configuracao')observeOperationalRun(consult,data);
+  }
+  function markSavedNetworksUnconfirmed(){
+    $('wifi-saved').dataset.confirmed = '0';
+    set('wifi-saved-status', 'Lista sem confirmação. Atualize o estado e as redes para tentar novamente.');
   }
   async function loadSavedNetworks(count){
     while(state.polls.savedNetworks){
@@ -1806,15 +2117,35 @@
       await state.polls.savedNetworks.promise;
     }
     const work=(async()=>{
-    const select=$('wifi-saved'),selected=select.value,networks=[];
-      for(let index=1;index<=Math.min(5,Number(count)||0);index++){
-        try{const data=await remote(()=>getJSON('/api/mestre?consulta=rede_wifi_salva&indice='+index,18000));networks.push({index,ssid:data.ssid});}catch(_){/* A posição fica indisponível. */}
-      }
-      select.replaceChildren();
-      if(!networks.length){const option=document.createElement('option');option.value='';option.textContent='Nenhuma rede salva informada';select.append(option);}
-      else networks.forEach(({index,ssid})=>{const option=document.createElement('option');option.value=String(index);option.textContent=index+' · '+ssid;select.append(option);});
-      if(networks.some(item=>String(item.index)===selected))select.value=selected;
-      return networks;
+      const select=$('wifi-saved'),networks=[];
+      try{
+        if(!Number.isInteger(count)||count<0||count>5)throw Error('Quantidade inválida');
+        for(let index=1;index<=count;index++){
+          const url='/api/mestre?consulta=rede_wifi_salva&indice='+index;
+          const read=()=>remote(()=>getJSON(url,18000));
+          const data=await read().catch(read);
+          if(typeof data.ssid!=='string'||!data.ssid||networks.some(item=>item.ssid===data.ssid))
+            throw Error('Lista de redes inconsistente');
+          networks.push({index,ssid:data.ssid});
+        }
+        const selected=select.selectedOptions[0]?.dataset.ssid;
+        const unchanged=select.options.length===networks.length&&networks.every(({index,ssid})=>
+          select.options[index-1].dataset.ssid===ssid);
+        if(!unchanged){
+          const options=networks.map(({index,ssid})=>{
+            const option=new Option(ssid,String(index));option.dataset.ssid=ssid;return option;
+          });
+          select.replaceChildren(...(options.length?options:[new Option('Nenhuma rede adicional','')]));
+          const previous=networks.find(item=>item.ssid===selected);
+          if(previous)select.value=String(previous.index);
+        }
+        select.dataset.confirmed='1';
+        set('wifi-saved-status','');
+        return networks;
+      }catch(_){
+        markSavedNetworksUnconfirmed();
+        return null;
+      }finally{availability();}
     })();
     state.polls.savedNetworks={count,promise:work};
     try{return await work;}finally{if(state.polls.savedNetworks?.promise===work)state.polls.savedNetworks=null;}
@@ -1824,8 +2155,8 @@
     field.dataset.edited='1';
     if(field.closest('#developer-settings'))availability();
   }));
-  $('wifi-primary-source').addEventListener('change',event=>set('wifi-primary-help',event.target.value==='saved'?'Escolha uma opção em Redes salvas.':'Preencha os dados em Nova rede.'));
-  $('report-group').addEventListener('change',()=>{const config=state.master.configuracao;if(config?.intervalos_relatorios_ms){$('report-interval').dataset.edited='';setField('report-interval',config.intervalos_relatorios_ms[Number($('report-group').value)]);}});
+  $('wifi-saved').addEventListener('change',availability);
+  $('wifi-auto').addEventListener('change',availability);
   function bytesLength(text){return new TextEncoder().encode(text).length;}
   function numberField(id){
     const input=$(id),raw=input.value.trim(),n=Number(raw),min=Number(input.min),max=Number(input.max);
@@ -1837,9 +2168,555 @@
     if(!raw||!Number.isFinite(seconds)||seconds<min||seconds>max)throw new Error('Confira '+(input.closest('label')?.textContent.trim()||id)+' ('+min+' a '+max+' s).');
     return String(Math.round(seconds*1000));
   }
-  function permission(id='wifi-permission'){const field=$(id),secret=field.value;if(!secret||/[\r\n]/.test(secret)||bytesLength(secret)>=108){field.closest('details').open=true;field.focus();throw new Error('Informe a senha de permissão.');}return secret;}
+  function permission(id='wifi-permission',fallbackId) {
+    const field = $(id);
+    const secret = field.value || (fallbackId ? $(fallbackId).value : '');
+    if (!secret || /[\r\n]/.test(secret) || bytesLength(secret) >= 108) {
+      revealSection(field);
+      throw new Error('Informe a senha de permissão.');
+    }
+    return secret;
+  }
+  const archivePageSize=6;
+  let archivePage=0,archiveFilter='',archiveController=null;
+  const archiveDate=new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'});
+  function archiveSize(bytes){
+    if(bytes>=1024*1024)return number(bytes/(1024*1024),1)+' MiB';
+    return bytes>=1024?number(bytes/1024,1)+' KiB':number(bytes,0)+' B';
+  }
+  function archiveBusy(busy){
+    for(const id of ['archive-kind','archive-search','archive-order','archive-list','archive-prev','archive-next',
+      'archive-erase','archive-erase-status'])$(id).disabled=busy;
+    $('archive-items').querySelectorAll('button').forEach(button=>{button.disabled=busy;});
+    $('archive-cancel').hidden=!busy;
+  }
+  async function requestArchive(target, consume, {kind=$('archive-kind').value,statusId='archive-status',order='',download=false}={}){
+    if(archiveController)return;
+    let timer,timedOut=false;
+    const query=download&&kind==='0'?'?integridade=1':order==='recentes'?'?ordem=recentes':'';
+    const renewTimeout=()=>{
+      clearTimeout(timer);
+      timer=setTimeout(()=>{timedOut=true;archiveController?.abort();},20000);
+    };
+    try{
+      archiveController=new AbortController();
+      archiveBusy(true);
+      set(statusId,'Consultando o cartão SD…');
+      for(let attempt=1; ;attempt++){
+        renewTimeout();
+        try{
+          const response=await fetch('/api/arquivos-mestre'+query,{
+            method:'POST',cache:'no-store',signal:archiveController.signal,
+            headers:{'Content-Type':'text/plain;charset=UTF-8'},body:[kind,target].join('\n')
+          });
+          if(!response.ok){
+            const detail=await response.json().catch(()=>null);
+            const error=Error(detail?.erro||'O painel não conseguiu consultar os arquivos do Mestre.');
+            error.retryable=[408,429,500,502,503,504].includes(response.status);
+            throw error;
+          }
+          renewTimeout();
+          await consume(response,renewTimeout);
+          break;
+        }catch(error){
+          if(archiveController.signal.aborted||attempt===5||
+             !(error.retryable||error instanceof TypeError))throw error;
+          clearTimeout(timer);
+          set(statusId,'Conexão instável. Tentando novamente ('+(attempt+1)+'/5)…');
+          await new Promise(resolve=>setTimeout(resolve,300*attempt));
+        }
+      }
+    }catch(error){
+      archiveController?.abort();
+      const timeoutMessage=download?'O download ficou sem receber dados. Tente baixar novamente.':'O cartão demorou a responder. Tente buscar novamente.';
+      set(statusId,timedOut?timeoutMessage:error.name==='AbortError'?'Operação cancelada.':error.message);
+    }finally{
+      clearTimeout(timer);
+      archiveController=null;
+      archiveBusy(false);
+    }
+  }
+  function listArchives(page,filter=archiveFilter){
+    if(!/^[a-z0-9_.-]*$/i.test(filter)){
+      set('archive-status','Use letras, números, ponto, hífen ou sublinhado.');
+      return;
+    }
+    const order=$('archive-order').value,kind=$('archive-kind').value;
+    const offset=page*archivePageSize;
+    return requestArchive(filter?offset+':'+filter:offset,async response=>{
+      const data=await response.json();
+      const list=$('archive-items');
+      list.replaceChildren();
+      for(const file of data.arquivos){
+        const row=document.createElement('li'),info=document.createElement('div');
+        const actions=document.createElement('div');
+        actions.className='archive-row-actions';
+        const name=document.createElement('strong'),meta=document.createElement('small'),button=document.createElement('button');
+        name.textContent=file.nome;
+        const date=file.modificado_em_s>0?archiveDate.format(file.modificado_em_s*1000):'';
+        meta.textContent=[archiveSize(file.bytes),date].filter(Boolean).join(' · ');
+        button.type='button';button.className='button secondary';button.textContent='Baixar';
+        button.setAttribute('aria-label','Baixar '+file.nome);
+        button.addEventListener('click',()=>downloadArchive(file.nome,{kind}));
+        actions.append(button);
+        if(kind==='4'){
+          const results=document.createElement('button');
+          results.type='button';results.className='button secondary';results.textContent='Resultados';
+          results.setAttribute('aria-label','Baixar resultados de '+file.nome);
+          results.addEventListener('click',()=>downloadArchive(file.nome,{kind,results:true}));
+          actions.append(results);
+          const resume=document.createElement('button');
+          resume.type='button';resume.className='button';resume.textContent='Usar nome';
+          resume.setAttribute('aria-label','Usar nome de '+file.nome+' em Ensaios do veículo');
+          resume.addEventListener('click',()=>{
+            if(autonomyActive()||autonomyBusy||autonomyUnconfirmedStart){
+              set('archive-status','Encerre a gravação atual antes de abrir outro ciclo.');
+              return;
+            }
+            selectAutonomyFile(file.nome);
+            revealSection($('autonomy-command'));
+            $('autonomy-driver').focus({preventScroll:true});
+            void readAutonomy();
+          });
+          actions.append(resume);
+        }
+        info.append(name,meta);row.append(info,actions);list.append(row);
+      }
+      archivePage=page;archiveFilter=filter;
+      $('archive-prev').hidden=page===0;$('archive-next').hidden=!data.mais;
+      set('archive-page',page===0&&!data.mais?'':'Página '+(page+1));
+      if(!data.arquivos.length)set('archive-status',kind==='4'&&autonomyActive()?'O CSV em gravação será listado ao encerrar o ciclo.':filter?'Nenhum arquivo corresponde à busca.':'Nenhum arquivo nesta categoria.');
+      else set('archive-status',order==='recentes'&&data.ordem==='cartao'?'O Mestre listou na ordem do cartão. Atualize o firmware para ordenar por data.':'');
+    },{kind,order});
+  }
+  function extrairResultados(){
+    const decoder=new TextDecoder('utf-8');
+    let pending='',header='',legacy=false,totalHeader='',total='';
+    const rows=[];
+    const line=value=>{
+      const text=value.replace(/\r$/,'');
+      if(text.startsWith('registro,ciclo,')){header=text;legacy=true;}
+      if(text.startsWith('resultado,sessao,'))header=text.slice('resultado,'.length);
+      if(text.startsWith('resumo,'))rows.push(legacy?text:text.slice('resumo,'.length));
+      if(text.startsWith('resultado_ensaio,')){totalHeader=text.slice('resultado_ensaio,'.length);total='';}
+      if(totalHeader&&text.startsWith('total_ensaio,'))total=text.slice('total_ensaio,'.length);
+    };
+    return {
+      add(chunk){
+        const lines=(pending+decoder.decode(chunk,{stream:true})).split('\n');
+        pending=lines.pop();
+        for(const value of lines)line(value);
+      },
+      csv(){
+        if(!header||!rows.length)throw Error('Este arquivo ainda não tem sessões concluídas.');
+        return [header,...rows,...(total?['',totalHeader,total]:[])].join('\r\n')+'\r\n';
+      }
+    };
+  }
+  const tabelaCrc32 = Array.from({length:256}, (_, crc) => {
+    for (let bit=0; bit<8; ++bit) crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+    return crc;
+  });
+  function verificarFluxoLog(){
+    let crc=0xffffffff, prefixo='', rodape='';
+    return {
+      add(bytes, restantes) {
+        const dados = bytes.subarray(0, Math.max(0, restantes));
+        if (dados.includes(0)) throw Error('O log contém bytes zerados e pode estar corrompido.');
+        for (const byte of dados) crc=(crc>>>8)^tabelaCrc32[(crc^byte)&255];
+        for (let i=0; prefixo.length<5 && i<dados.length; ++i) prefixo+=String.fromCharCode(dados[i]);
+        const cauda=bytes.subarray(dados.length);
+        if (rodape.length+cauda.length>8) throw Error('O log recebeu bytes além do tamanho esperado.');
+        for (const byte of cauda) rodape+=String.fromCharCode(byte);
+        return dados;
+      },
+      concluir() {
+        if (prefixo!=='BOOT ') throw Error('O arquivo não tem um cabeçalho de diagnóstico válido.');
+        const esperado=((crc^0xffffffff)>>>0).toString(16).padStart(8,'0');
+        if (rodape!==esperado) {
+          const erro=Error('A verificação de integridade do log falhou.');
+          erro.retryable=true;
+          throw erro;
+        }
+      }
+    };
+  }
+  function downloadArchive(name,options={}){
+    const {kind=$('archive-kind').value,statusId='archive-status',progressId='archive-progress'}=options;
+    const downloadName=options.results?name.replace(/\.csv$/i,'_resultados.csv'):
+      kind==='3'?name.replace(/\.tmp$/,'.csv'):name;
+    const bar=$(progressId);
+    return requestArchive(name,async (response,renewTimeout)=>{
+      const totalBytes=response.headers.get('X-File-Bytes');
+      const expected=totalBytes===null?-1:Number(totalBytes);
+      if(!Number.isSafeInteger(expected)||expected<0)throw Error('Tamanho do arquivo indisponível.');
+      const log=kind==='0'?verificarFluxoLog():null;
+      if(log && (expected===0 || response.headers.get('X-Log-CRC32')!=='trailer'))
+        throw Error(expected===0?'O log está vazio.':'A resposta não oferece verificação de integridade do log.');
+      const reader=response.body?.getReader(),chunks=[];
+      const results=options.results?extrairResultados():null;
+      let received=0,progress=-1;
+      bar.value=0;bar.hidden=false;
+      set(statusId,'Baixando '+downloadName+' · '+archiveSize(expected));
+      while(reader){
+        let chunk;
+        try{chunk=await reader.read();}
+        catch(error){
+          if(error.name==='AbortError')throw error;
+          const failure=Error('Download interrompido após '+archiveSize(received)+' de '+archiveSize(expected)+'.');
+          failure.retryable=true;
+          throw failure;
+        }
+        const {done,value}=chunk;
+        if(done)break;
+        renewTimeout();
+        const payload=log?log.add(value,expected-received):value;
+        if(results)results.add(payload);else if(payload.length)chunks.push(payload);
+        received+=payload.byteLength;
+        if(received>expected)throw Error('O tamanho recebido difere do arquivo no cartão.');
+        const percent=Math.min(100,Math.floor(received/Math.max(expected,1)*100));
+        if(progress!==percent){
+          progress=percent;bar.value=percent;
+          set(statusId,'Baixando '+downloadName+' · '+archiveSize(received)+' de '+archiveSize(expected)+' ('+percent+'%)');
+        }
+      }
+      if(received!==expected){
+        const failure=Error('Download incompleto.');
+        failure.retryable=true;
+        throw failure;
+      }
+      log?.concluir();
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(new Blob(results?[results.csv()]:chunks,{type:log?'text/plain;charset=utf-8':'text/csv;charset=utf-8'}));link.download=downloadName;
+      link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+      set(statusId,'Download concluído · '+downloadName);
+    },{...options,download:true}).finally(()=>{bar.hidden=true;});
+  }
+  async function manageArchiveErase(start){
+    if(archiveController)return;
+    try{
+      const password=permission('archive-permission','developer-permission');
+      if(start&&window.prompt('Isso apaga permanentemente todos os arquivos do cartão SD, incluindo os CSVs, logs e o backup local. Digite APAGAR para confirmar.')!=='APAGAR')return;
+      archiveController=new AbortController();
+      archiveBusy(true);
+      $('archive-cancel').hidden=true;
+      set('archive-status',start?'Solicitando limpeza do SD…':'Consultando limpeza do SD…');
+      let action=start?'APAGAR':'estado';
+      for(;;){
+        const timer=setTimeout(()=>archiveController.abort(),8000);
+        let data;
+        try{
+          const response=await fetch('/api/arquivos-mestre',{
+            method:'POST',cache:'no-store',signal:archiveController.signal,
+            headers:{'Content-Type':'text/plain;charset=UTF-8'},body:['limpar',action,password].join('\n')
+          });
+          data=await response.json();
+          if(!response.ok)throw Error(data.erro||'O Mestre não confirmou a limpeza.');
+        }finally{clearTimeout(timer);}
+        action='estado';
+        if(data.etapa===0){set('archive-status','Nenhuma limpeza registrada desde a partida do Mestre.');break;}
+        if(data.etapa===1){
+          set('archive-status','Apagando arquivos do SD · '+number(data.excluidos,0)+' removidos.');
+          await new Promise(resolve=>setTimeout(resolve,1000));
+          continue;
+        }
+        $('archive-items').replaceChildren();
+        $('autonomy-files').replaceChildren();
+        $('archive-prev').hidden=true;$('archive-next').hidden=true;
+        set('archive-page','');
+        set('archive-status',data.etapa===2?'Limpeza concluída · '+number(data.excluidos,0)+' arquivos removidos.':
+          'Limpeza interrompida · '+number(data.excluidos,0)+' arquivos removidos. Consulte o log do Mestre.');
+        break;
+      }
+    }catch(error){
+      set('archive-status',error.name==='AbortError'||error instanceof TypeError?
+        'Sem confirmação do Mestre. Use “Consultar limpeza” para verificar o que aconteceu.':error.message);
+    }finally{
+      archiveController=null;
+      archiveBusy(false);
+    }
+  }
+  $('archive-erase').addEventListener('click',()=>manageArchiveErase(true));
+  $('archive-erase-status').addEventListener('click',()=>manageArchiveErase(false));
+  const searchArchives=()=>listArchives(0,$('archive-search').value.trim());
+  $('archive-list').addEventListener('click',searchArchives);
+  $('archive-order').addEventListener('change',searchArchives);
+  $('archive-search').addEventListener('keydown',event=>{
+    if(event.key==='Enter'){event.preventDefault();searchArchives();}
+  });
+  $('archive-prev').addEventListener('click',()=>listArchives(Math.max(0,archivePage-1)));
+  $('archive-next').addEventListener('click',()=>listArchives(archivePage+1));
+  $('archive-cancel').addEventListener('click',()=>archiveController?.abort());
+  $('archive-kind').addEventListener('change',()=>{
+    $('archive-items').replaceChildren();$('archive-prev').hidden=true;$('archive-next').hidden=true;
+    set('archive-page','');set('archive-status','');
+    searchArchives();
+  });
+
+  const autonomyStates=['Pronto para gravar','Abrindo o CSV','Gravando','Salvando resumo','Sessão salva','Gravação interrompida','Calculando os totais','Ensaio encerrado'];
+  const autonomyReasons=['','Encerrado pelo operador','Tempo atingido','Distância atingida',
+    'O nome já existe. Escolha outro nome ou continue este CSV.', 'A gravação foi interrompida por uma falha no cartão SD.',
+    'CSV não encontrado. Confira o nome em “Arquivos gravados”.', 'Este CSV tem outro formato. Crie um arquivo novo.',
+    'O Mestre não conseguiu abrir o CSV no cartão SD.', 'O cartão SD recusou a escrita do CSV.',
+    'O cartão SD não confirmou a sincronização do CSV.', 'O Mestre encontrou uma falha ao fechar o CSV.',
+    'O Mestre não conseguiu conferir o conteúdo do CSV no cartão SD.',
+    'O Mestre não conseguiu conferir o cabeçalho do CSV. A gravação não começou.',
+    'O cartão SD ficou sem espaço para o CSV.', 'Salve pelo menos uma sessão antes de encerrar o ensaio.',
+    'Este ensaio já foi encerrado. Use outro nome para gravar.'];
+  const autonomyUrl='/api/mestre?consulta=registro_autonomia';
+  const autonomyForm=$('autonomy-form');
+  let autonomyState=null,autonomyBusy=false,autonomyReadAt=0;
+  let autonomyFollow=null;
+  const closedAutonomyFiles=new Set();
+  let autonomyRead=null,autonomyLastPoll=0,autonomyError='',autonomyAction='',autonomyUnconfirmedStart=false;
+  const autonomyChoice=name=>autonomyForm.elements.namedItem(name).value;
+  const autonomyActive=()=>autonomyState?.estado>=1&&autonomyState.estado<=3;
+  const autonomyStem=name=>name.trim().replace(/\.csv$/i,'');
+  const autonomyName=()=>autonomyStem($('autonomy-name').value);
+  const autonomyFileKey=name=>autonomyStem(name).toLowerCase();
+  const validAutonomyName=name=>/^[a-z0-9_-]{1,31}$/i.test(name);
+  function autonomyTime(ms){
+    const sec=Math.max(0,Math.floor(ms/1000)),hours=Math.floor(sec/3600);
+    const remainder=[Math.floor(sec/60)%60,sec%60].map(n=>String(n).padStart(2,'0')).join(':');
+    return hours?hours+':'+remainder:remainder;
+  }
+  function renderAutonomyClock(){
+    const data=autonomyState;
+    let elapsed=data?.tempo_ms??0;
+    if(data?.estado===2)elapsed+=Math.max(0,Date.now()-autonomyReadAt);
+    if(data?.duracao_s)elapsed=Math.min(elapsed,data.duracao_s*1000);
+    set('autonomy-clock',autonomyTime(elapsed));
+    set('autonomy-clock-label',data?.estado===7?'Duração do ensaio':'Tempo da sessão');
+    const progress=$('autonomy-target-progress');
+    progress.hidden=true;
+    let detail='Acompanhe o ciclo aqui depois de iniciar.';
+    if(data?.estado===2||data?.estado===3){
+      const parts=[];
+      if(data.duracao_s)parts.push('Meta de '+autonomyTime(data.duracao_s*1000));
+      const distance=Number.isFinite(data.distancia_km)?data.distancia_km*1000:null;
+      if(data.distancia_m){
+        parts.push(distance===null?'Aguardando odômetro':format(distance,'m',1)+' de '+number(data.distancia_m,0)+' m');
+      }
+      const fraction=data.duracao_s?elapsed/(data.duracao_s*1000):data.distancia_m&&distance!==null?distance/data.distancia_m:null;
+      if(fraction!==null){progress.value=Math.min(1,Math.max(0,fraction));progress.hidden=false;}
+      parts.push(number(data.amostras,0)+' amostras');
+      detail=parts.join(' · ');
+      if(data.estado===2&&!data.duracao_s&&!data.distancia_m)
+        detail+=' · Encerramento manual';
+    }else if(autonomyAction==='start'||autonomyUnconfirmedStart){
+      detail='Aguardando confirmação do Mestre.';
+    }else if(data?.estado===6||autonomyAction==='close'){
+      detail='Gravando o resumo do ensaio no cartão.';
+    }else if(data?.estado===7){
+      detail=number(data.ciclo,0)+(data.ciclo===1?' sessão consolidada':' sessões consolidadas');
+    }else if(data?.estado===4){
+      const samples=data.amostras>0?number(data.amostras,0)+(data.amostras===1?' amostra gravada':' amostras gravadas'):'Resumo salvo sem amostras de telemetria';
+      detail=[autonomyReasons[data.motivo],samples].filter(Boolean).join(' · ');
+    }else if(data?.motivo){
+      detail=autonomyReasons[data.motivo]??'O Mestre reportou uma falha na gravação.';
+    }
+    set('autonomy-live-detail',detail);
+  }
+  function selectAutonomyFile(file){
+    $('autonomy-name').value=autonomyStem(file);
+    renderAutonomy();
+  }
+  function receiveAutonomy(data){
+    if(data.arquivo&&(data.estado===7||(data.estado===5&&data.motivo===16)))
+      closedAutonomyFiles.add(autonomyFileKey(data.arquivo));
+    if(!autonomyState&&data.arquivo&&!autonomyName()&&data.estado>=2&&data.estado!==5)
+      $('autonomy-name').value=autonomyStem(data.arquivo);
+    autonomyState=data;
+    autonomyReadAt=Date.now();
+    if(autonomyUnconfirmedStart||autonomyError==='Verificando gravação')set('autonomy-feedback','');
+    autonomyError='';
+    autonomyUnconfirmedStart=false;
+    renderAutonomy();
+  }
+  function updateAutonomyFields(locked){
+    const mode=autonomyChoice('autonomy-end');
+    const time=mode==='time',distance=mode==='distance';
+    $('autonomy-time-limit').hidden=!time;
+    $('autonomy-distance-limit').hidden=!distance;
+    for(const field of $('autonomy-setup').querySelectorAll('input, select'))field.disabled=locked;
+    $('autonomy-duration').disabled=locked||!time;
+    $('autonomy-distance').disabled=locked||!distance;
+    $('autonomy-end-hint').hidden=time||distance;
+  }
+  function renderAutonomy(){
+    const data=autonomyState;
+    const starting=autonomyAction==='start';
+    const closing=autonomyAction==='close'||data?.estado===6;
+    const recording=starting||autonomyUnconfirmedStart||autonomyActive();
+    const pending=recording||closing;
+    const closed=data?.estado===7;
+    const finished=(data?.estado===4||closed)&&!pending;
+    const name=autonomyName();
+    const knownClosed=closedAutonomyFiles.has(autonomyFileKey(name));
+    const available=!autonomyBusy&&!autonomyError&&!!data?.cartao_disponivel;
+    updateAutonomyFields(autonomyBusy||pending);
+    $('autonomy-setup').hidden=pending;
+    $('autonomy-layout').classList.toggle('is-recording',pending);
+    $('autonomy-start').hidden=pending;
+    $('autonomy-start').disabled=!available||pending||!validAutonomyName(name)||knownClosed;
+    $('autonomy-stop').hidden=!recording||closing;
+    $('autonomy-stop').disabled=autonomyBusy||data?.estado===3;
+    set('autonomy-stop',autonomyAction==='stop'||data?.estado===3?'Salvando sessão…':'Salvar sessão');
+    $('autonomy-close').disabled=!available||closing||starting||autonomyUnconfirmedStart||
+      data?.estado===3||knownClosed&&!recording||!validAutonomyName(recording?autonomyStem(data?.arquivo||''):name);
+    set('autonomy-close',closing?'Encerrando ensaio…':'Encerrar ensaio');
+    set('autonomy-file-hint',knownClosed
+      ? 'Ensaio encerrado. Digite outro nome para iniciar.'
+      : name&&!validAutonomyName(name)?'Use até 31 letras sem acento, números, hífens ou sublinhados.'
+      : 'Use o mesmo nome nas sessões do ensaio.');
+    $('autonomy-result').hidden=!finished;
+    $('autonomy-download').disabled=!available;
+    $('autonomy-download-results').disabled=!available;
+    $('autonomy-next').hidden=closed;
+    $('autonomy-next').disabled=!available;
+    renderAutonomyClock();
+    const file=[data?.arquivo,data?.ciclo&&!closed&&data.estado!==6?'Sessão '+data.ciclo:''].filter(Boolean).join(' · ');
+    set('autonomy-current-file',file);
+    const label=autonomyError||(closing?'Calculando os totais':starting?'Iniciando gravação':data?.cartao_disponivel
+      ? autonomyStates[data.estado]:data?'Cartão SD indisponível':'Consultando o Mestre');
+    const tone=autonomyError||data?.estado===5||data?.cartao_disponivel===false?'warn':data?.estado===2||finished?'good':'muted';
+    if ($('autonomy-status').textContent !== label) badge('autonomy-status',label,tone);
+    if(finished){
+      set('autonomy-result-title',closed?'Resultado do ensaio · '+data.arquivo:'Resumo da sessão '+data.ciclo);
+      renderDeviceFacts($('autonomy-result-fields'),[
+        ['Percurso total',format(data.distancia_km,'km',3)],['Consumo médio',format(data.consumo_medio_wh_km,'Wh/km',2)],
+        ...(closed?[['Velocidade média',format(data.velocidade_media_kmh,'km/h',2)],['Sessões',number(data.ciclo,0)]]:[]),
+        ['Velocidade máxima',format(data.velocidade_maxima_kmh,'km/h',2)],['Energia líquida',format(data.energia_liquida_wh,'Wh',3)],
+        ['Carga líquida',format(data.carga_liquida_ah,'Ah',3)],['SoC consumido',format(data.soc_consumido_pp,'p.p.',2)],
+        ['Corrente média',format(data.corrente_media_a,'A',2)],['Tensão média',format(data.tensao_media_v,'V',2)],
+        ['Duração',autonomyTime(data.tempo_ms)],['Tempo com leituras elétricas válidas',format(data.tempo_eletrico_valido_s,'s',1)]
+      ]);
+    }
+    if(!autonomyBusy&&commandCardOpen('autonomy-command')){
+      if(autonomyFollow==='recording'&&pending){
+        $('autonomy-monitor').scrollIntoView({block:'nearest'});
+        if(!$('autonomy-stop').disabled){$('autonomy-stop').focus({preventScroll:true});autonomyFollow=null;}
+      }else if(autonomyFollow&&finished){
+        $('autonomy-result').scrollIntoView({block:'nearest'});
+        $('autonomy-result-title').focus({preventScroll:true});
+        autonomyFollow=null;
+      }else if(data?.estado===5){
+        autonomyFollow=null;
+      }
+    }
+  }
+  async function autonomyRequest(body,controller){
+    const timer=setTimeout(()=>controller.abort(),4500);
+    try{
+      const response=await fetch(autonomyUrl,{method:body===null?'GET':'POST',cache:'no-store',
+        headers:body===null?undefined:{'Content-Type':'text/plain; charset=utf-8'},body,signal:controller.signal});
+      const data=await response.json();
+      if(!response.ok||!data.ok){
+        const error=Error(data.erro||'O Mestre recusou a solicitação.');
+        error.confirmed=response.status<500;
+        throw error;
+      }
+      return data;
+    }finally{clearTimeout(timer);}
+  }
+  async function readAutonomy(){
+    if(document.hidden||!commandCardOpen('autonomy-command')||autonomyRead||autonomyBusy||state.stopInFlight)return;
+    const capabilities=state.master.versao?.capacidades;
+    if(Number.isFinite(capabilities)&&!(capabilities&(1<<27))){
+      autonomyError='Atualize o firmware do Mestre';
+      renderAutonomy();
+      return;
+    }
+    const controller=new AbortController();
+    autonomyRead=controller;
+    autonomyLastPoll=Date.now();
+    try{
+      const data=await autonomyRequest(null,controller);
+      if(autonomyRead===controller)receiveAutonomy(data);
+    }catch(error){
+      if(autonomyRead!==controller)return;
+      if (autonomyState && Date.now()-autonomyReadAt<12000) return;
+      autonomyError=state.masterChecked&&!state.masterOnline?'Sem resposta do Mestre':'Consultando estado da gravação';
+      renderAutonomy();
+    }finally{if(autonomyRead===controller)autonomyRead=null;}
+  }
+  async function commandAutonomy(action){
+    if(autonomyBusy)return;
+    const start=action==='start';
+    const close=action==='close';
+    const name=close&&autonomyActive()?autonomyStem(autonomyState.arquivo):autonomyName();
+    if(close&&(!validAutonomyName(name)||
+      !confirm('Encerrar o ensaio '+name+'? O CSV receberá os totais e ficará fechado para novas sessões.')))return;
+    autonomyBusy=true;
+    set('autonomy-feedback','');
+    let enviado=false;
+    try{
+      const fields=[start?'gravar':close?'encerrar':'parar'];
+      if(close)fields.push(name);
+      if(start){
+        const notes=$('autonomy-notes').value.trim();
+        const driver=$('autonomy-driver').value.trim();
+        const end=autonomyChoice('autonomy-end');
+        if(!driver||bytesLength(driver)>31)throw Error('Informe o motorista com até 31 bytes.');
+        if(bytesLength(notes)>51)throw Error('A observação pode ter até 51 bytes.');
+        fields.push(name,$('autonomy-type').value,$('autonomy-surface').value,
+          end==='time'?$('autonomy-duration').value:'0',end==='distance'?$('autonomy-distance').value:'0',driver,notes);
+      }
+      autonomyRead?.abort();
+      autonomyRead=null;
+      autonomyAction=action;
+      autonomyError='';
+      autonomyFollow=start?'recording':'result';
+      renderAutonomy();
+      if(start)$('autonomy-monitor').scrollIntoView({block:'nearest'});
+      enviado=true;
+      const result=await autonomyRequest(fields.join('\n'),new AbortController());
+      receiveAutonomy(result);
+    }catch(error){
+      if(enviado&&!error.confirmed){
+        if(start)autonomyUnconfirmedStart=true;
+        autonomyError='Verificando gravação';
+      }else autonomyFollow=null;
+      set('autonomy-feedback',error.name==='AbortError'?'Sem confirmação do Mestre. O painel vai consultar o estado novamente.':error.message);
+    }finally{
+      autonomyBusy=false;
+      autonomyAction='';
+      renderAutonomy();
+      if(enviado)setTimeout(readAutonomy,200);
+    }
+  }
+  $('autonomy-command').closest('[data-command-view]').addEventListener('commandenter',readAutonomy);
+  $('autonomy-name').addEventListener('input',renderAutonomy);
+  $('autonomy-name').addEventListener('change',event=>selectAutonomyFile(event.target.value));
+  autonomyForm.addEventListener('change',event=>{
+    if(event.target.name==='autonomy-end')updateAutonomyFields(false);
+  });
+  autonomyForm.addEventListener('submit',event=>{event.preventDefault();if(!$('autonomy-start').disabled)void commandAutonomy('start');});
+  $('autonomy-stop').addEventListener('click',()=>commandAutonomy('stop'));
+  $('autonomy-close').addEventListener('click',()=>commandAutonomy('close'));
+  $('autonomy-browse').addEventListener('click',()=>{
+    $('archive-search').value='';
+    $('archive-kind').value='4';
+    revealSection($('command-view-arquivos'));
+    $('archive-kind').dispatchEvent(new Event('change'));
+  });
+  $('autonomy-next').addEventListener('click',()=>{
+    if(autonomyState?.estado!==4)return;
+    selectAutonomyFile(autonomyState.arquivo);
+    $('autonomy-driver').focus();
+    $('autonomy-driver').select();
+  });
+  for(const [id,results] of [['autonomy-download',false],['autonomy-download-results',true]]){
+    $(id).addEventListener('click',async()=>{
+      if(archiveController||![4,7].includes(autonomyState?.estado))return;
+      autonomyBusy=true;renderAutonomy();
+      try{await downloadArchive(autonomyState.arquivo,{kind:'4',results,
+        statusId:'autonomy-result-feedback',progressId:'autonomy-progress'});}
+      finally{autonomyBusy=false;renderAutonomy();}
+    });
+  }
   function preparedNetwork(){const ssid=$('wifi-ssid').value,password=$('wifi-password').value,length=bytesLength(password);if(!ssid||bytesLength(ssid)>32||(length!==0&&length<8)||length>63||/[\r\n]/.test(ssid)||/[\r\n]/.test(password))throw new Error('Informe SSID de até 32 bytes; deixe a senha vazia para rede aberta ou use 8 a 63 bytes.');return ssid+'\n'+password;}
-  function savedIndex(){const index=$('wifi-saved').value;if(!/^[1-5]$/.test(index))throw new Error('Selecione uma rede salva informada pelo mestre.');return index;}
+  function savedIndex(){const select=$('wifi-saved');if(select.dataset.confirmed!=='1'||!select.value)throw new Error('Selecione uma rede salva confirmada pelo mestre.');return select.value;}
   function developerDrafts() {
     const current=state.master.ajustes_desenvolvedor?.valores;
     if(!Array.isArray(current))throw Error('Aguarde a leitura dos ajustes do Mestre.');
@@ -1865,10 +2742,12 @@
       const [start,end,released,margin,,dacMin,dacMax]=values;
       const batteries=values[31],empty=values[32],full=values[33];
       const packValid=batteries===undefined||(empty<full&&batteries*full<=65535);
-      return margin<=start&&start<end&&released<=end&&released>start-margin&&dacMin<dacMax&&packValid;
+      return margin<=start&&start<end&&released<=end&&released>start-margin&&dacMin<dacMax&&packValid&&
+        (values[37]===undefined||values[37]<values[38]);
     };
     const final=current.slice();
     for(const draft of drafts)final[draft.index]=draft.value;
+    if(final[37]!==undefined&&final[37]>=final[38])throw Error('O primeiro aviso deve ocorrer antes do prazo final. Use 0 para desativá-lo.');
     if(!valid(final))throw Error('Confira os limites do pedal, do DAC e da bateria.');
     const ordered=[],next=current.slice();
     while(drafts.length){
@@ -1885,23 +2764,38 @@
     return ordered;
   }
   function buildPlan(action,button){
-    const name=action==='permitir_re'?(button.dataset.controlValue==='1'?'Permitir ré':'Bloquear ré'):actionNames[action];
+    const name=action==='testar_saida'?button.textContent.trim():
+      action==='permitir_re'?(button.dataset.controlValue==='1'?'Permitir ré':'Bloquear ré'):actionNames[action];
     if(!name)throw new Error('Comando desconhecido.');
     const plan={name,action,steps:[{code:action,body:''}],refresh:[],secret:false};
     if(['verificar_ota','autorizar_mestre','autorizar_equipe','autorizar_visitantes','autorizar_todos','cancelar_ota'].includes(action))plan.refresh=['ota'];
-    if(action==='alternar_relatorios')plan.refresh=['configuracao'];
-    if(action==='zerar_percurso')plan.note='O percurso atualizado aparece na página Telemetria; a API não relaciona essa leitura ao comando.';
-    if(action==='resumo_terminal')plan.note='Resumo solicitado no serial do mestre.';
+    if(action==='testar_saida'){
+      const test=Number(button.dataset.outputTest);
+      const password=permission('developer-permission');
+      const fields=[test,password];
+      const buzzerConfigurable=test===1&&!!(state.master.versao?.capacidades&CAP_CONTINUOUS_BUZZER_TEST);
+      if(buzzerConfigurable)
+        fields.push(numberField('buzzer-test-frequency'),numberField('buzzer-test-duration'));
+      plan.steps[0].body=fields.join('\n');
+      plan.secret=true;
+      plan.prompt=[
+        '',
+        buzzerConfigurable?'Emitir um tom de '+fields[2]+' Hz por '+fields[3]+' ms?':
+          'Executar o teste do buzzer com o volume configurado?',
+        'Acender os LEDs em sequência por cerca de um segundo?',
+        'Confirme que o controlador de tração está fisicamente desconectado. O relé comuta por 350 ms com o DAC em zero.',
+        'Confirme que o controlador de tração está fisicamente desconectado. O DAC vai a 1 V por 1,2 s com o relé aberto.'
+      ][test];
+      plan.outputTest=test;
+    }
     if(action==='sensor_estado'){
       const id=Number(button.dataset.sensorId),enabled=button.dataset.sensorValue==='1';
-      plan.name=(enabled?'Retomar ':'Pausar ')+(id===255?'todos os sensores':sensorNames[id]);
-      plan.steps=[{code:'sensores',body:id+'\n'+Number(enabled)}];
-      plan.refresh=['sensores'];plan.expectedSensor={mask:id===255?(1<<sensorNames.length)-1:1<<id,enabled};
-    }
-    if(action==='logs_terminal'){
-      const type=Number($('terminal-log-type').value),source=type===3?Number($('terminal-log-source').value):0,level=Number($('terminal-log-value').value);
-      plan.steps[0].body=[type,level,source,permission('terminal-log-permission')].join('\n');
-      plan.refresh=['logs_terminal'];plan.expectedLog={type,source,level};
+      const withDevices=state.master.sensores?.versao_formato>=2;
+      plan.name=(enabled?'Retomar ':'Pausar ')+(id===255?'todos os sensores e dispositivos':sensorNames[id]);
+      const fields=[id,Number(enabled)];
+      if(withDevices&&(id===255||id===0||id===2)){fields.push(permission('sensor-permission'));plan.secret=true;}
+      plan.steps=[{code:'sensores',body:fields.join('\n')}];
+      plan.refresh=['sensores'];plan.expectedSensor={mask:id===255?(1<<(withDevices?sensorNames.length:5))-1:1<<id,enabled};
     }
     if(action==='ajuste_desenvolvedor'){
       plan.developerDrafts=developerDrafts();
@@ -1962,13 +2856,12 @@
       plan.refresh=['simulador'];
       plan.expected={field:'ativo',value:enabled,label:'Fonte da telemetria'};
     }
-    if(action==='intervalo_relatorio'){const group=Number($('report-group').value),interval=Number(numberField('report-interval'));plan.steps[0].body=group+'\n'+interval;plan.refresh=['configuracao'];plan.expected={field:'intervalos_relatorios_ms',index:group,value:interval,label:'Intervalo do relatório'};}
     if(action==='intervalo_ota'){const interval=Number(numberField('ota-interval'));plan.steps[0].body=String(interval);plan.refresh=['configuracao'];plan.expected={field:'intervalo_ota_minutos',value:interval,label:'Verificação OTA'};}
     if(action==='intervalo_telemetria_ota'){const interval=Number(numberField('telemetry-ota-interval'));plan.steps[0].body=String(interval);plan.refresh=['configuracao'];plan.expected={field:'intervalo_telemetria_ota_ms',value:interval,label:'Telemetria durante OTA'};}
     if(action==='wifi_test'){plan.expectedSsid=$('wifi-ssid').value;plan.steps=[{code:'wifi_preparar',body:preparedNetwork()},{code:'wifi_conectar_preparada',body:''}];plan.saveNetwork=$('wifi-save').checked;if(plan.saveNetwork)plan.steps.push({code:'wifi_salvar_preparada',body:''});plan.secret=true;plan.refresh=['wifi','configuracao'];}
     if(action==='wifi_primary'){
-      if($('wifi-primary-source').value==='saved'){
-        const index=savedIndex();plan.expectedSsid=($('wifi-saved').selectedOptions[0]?.textContent||'').split(' · ').slice(1).join(' · ');
+      if(button.dataset.wifiSource==='saved'){
+        const index=savedIndex();plan.expectedSsid=$('wifi-saved').selectedOptions[0]?.dataset.ssid;
         plan.steps=[{code:'wifi_principal_salva',body:index+'\n'+permission()}];
       }else{
         plan.expectedSsid=$('wifi-ssid').value;
@@ -1976,7 +2869,7 @@
       }
       plan.secret=true;plan.refresh=['configuracao'];
     }
-    if(action==='wifi_conectar_salva'||action==='wifi_excluir_salva'){plan.steps[0].body=savedIndex();plan.refresh=['wifi','configuracao'];plan.expectedSsid=($('wifi-saved').selectedOptions[0]?.textContent||'').split(' · ').slice(1).join(' · ');}
+    if(action==='wifi_conectar_salva'||action==='wifi_excluir_salva'){plan.steps[0].body=savedIndex();plan.refresh=['wifi','configuracao'];plan.expectedSsid=$('wifi-saved').selectedOptions[0]?.dataset.ssid;}
     if(action==='wifi_restaurar_principal'){plan.steps[0].body=permission();plan.secret=true;plan.refresh=['configuracao'];}
     if(action==='wifi_automatico'){const enabled=$('wifi-auto').value==='1';plan.steps[0].body=(enabled?'1':'0')+'\n'+permission();plan.secret=true;plan.refresh=['configuracao'];plan.expected={field:'wifi_automatico',value:enabled,label:'Conexão automática'};}
     if(action==='wifi_politica'){const values=[numberField('wifi-attempts'),wifiSecondsField('wifi-attempt-time'),wifiSecondsField('wifi-retry-interval'),wifiSecondsField('wifi-session-limit')];plan.steps[0].body=values.join('\n')+'\n'+permission();plan.expectedPolicy=values.map(Number);plan.secret=true;plan.refresh=['configuracao'];}
@@ -1986,7 +2879,7 @@
   function observedConfiguration(plan,config){
     if(plan.expectedPolicy){const keys=['tentativas_wifi','tempo_tentativa_wifi_ms','intervalo_tentativas_wifi_ms','tempo_limite_wifi_ms'];const matches=keys.every((key,index)=>Number(config[key])===plan.expectedPolicy[index]);return {matches,text:matches?'Política Wi-Fi confirmada nos quatro parâmetros do mestre.':'A política consultada difere dos valores solicitados; confira tentativas e tempos.'};}
     if(!plan.expected)return null;
-    const expected=plan.expected,current=expected.index===undefined?config[expected.field]:config[expected.field]?.[expected.index];
+    const expected=plan.expected,current=config[expected.field];
     if(current===undefined)return null;
     return {matches:current===expected.value,text:expected.label+': valor atual '+String(current)+'; solicitado '+String(expected.value)+'.'};
   }
@@ -1998,7 +2891,6 @@
       if(['wifi_test','wifi_conectar_salva','wifi_excluir_salva','wifi_primary','wifi_restaurar_principal'].includes(run.action))return;
       const observed=observedConfiguration(run,data);
       if(observed)updateRun(run,observed.matches?'Valor confirmado':'Aguardando valor',observed.text+' Leitura atual do mestre.',observed.matches?'good':'warn');
-      else if(run.action==='alternar_relatorios')updateRun(run,'Estado consultado','Relatórios no mestre: '+(data.relatorios_pausados?'pausados':'ativos')+'.','good');
       else if(run.action==='wifi_excluir_salva')updateRun(run,'Redes consultadas','O mestre informa '+data.quantidade_redes_wifi+' rede(s) salva(s). Confira a lista atualizada antes de considerar a exclusão concluída.','warn');
       else if(run.action==='wifi_politica')updateRun(run,'Política consultada','Política atual: '+data.tentativas_wifi+' tentativa(s), '+age(data.tempo_tentativa_wifi_ms)+' por tentativa, intervalo de '+age(data.intervalo_tentativas_wifi_ms)+'.','good');
       else if(!run.refreshQueries.includes('wifi'))updateRun(run,'Estado consultado','Configuração atual do mestre consultada. Os valores do formulário refletem a última leitura.','good');
@@ -2012,12 +2904,6 @@
       const detail=connected?'Mestre conectado a '+(data.rede||'rede não identificada')+'.':'O mestre ainda não informa conexão ativa.';
       updateRun(run,status,detail+(run.expectedSsid&&!matched?' Rede solicitada: '+run.expectedSsid+'.':''),matched?'good':'warn');
     }
-  }
-  function observeOdometerRun(data){
-    const run=state.commandRuns[0];
-    if(!run||run.action!=='zerar_percurso'||!run.responseAt||run.status==='Percurso observado'||!Number.isFinite(data.percurso_metros)||!Number.isFinite(data.idade_ms)||Date.now()-data.idade_ms<=run.responseAt)return;
-    run.checkedAt=Date.now();
-    updateRun(run,'Percurso observado','Leitura posterior à resposta do mestre: '+number(data.percurso_metros/1000,2)+' km no percurso atual.','good');
   }
   function updateRun(run,status,text,tone='muted'){
     run.status=status;run.text=text;run.tone=tone;renderMasterCommandHistory();
@@ -2038,8 +2924,9 @@
       updateRun(run,'Resposta recebida','Consultando a parada no mestre.','warn');
       message('Parada recebida. Consultando estado…');
       try{
+        const startedAt = performance.now();
         const current=await getJSON('/api/mestre?consulta=controle_remoto',7000);
-        state.master.controle_remoto=current;updateMasterUI('controle_remoto',current);run.checkedAt=Date.now();
+        state.master.controle_remoto=current;updateMasterUI('controle_remoto',current,startedAt);run.checkedAt=Date.now();
         const stopped=current.parada_solicitada;
         updateRun(run,stopped?'Parada ativa':'Estado divergente',stopped?'Acelerador lógico em zero. Confira a parada física.':'Parada sem confirmação.',stopped?'good':'warn');
         message(stopped?'Acelerador lógico em zero. Confira a parada física.':'O estado consultado difere do comando.',stopped?'emergency':'error');
@@ -2064,7 +2951,8 @@
     return confirmed.length;
   }
   async function executePlan(plan){
-    const run={name:plan.name,action:plan.action,time:Date.now(),requests:[],responses:[],step:0,status:'Preparando',text:'Preparando o envio ao mestre.',tone:'muted',checkedAt:0,hasRefresh:plan.refresh.length>0||plan.action==='zerar_percurso',refreshQueries:plan.refresh,expected:plan.expected,expectedSsid:plan.expectedSsid,followUntil:Date.now()+300000,followOta:plan.refresh.includes('ota'),followSync:plan.refresh.includes('sincronizacao'),syncGeneration:null};
+    const run={name:plan.name,action:plan.action,time:Date.now(),requests:[],responses:[],step:0,status:'Preparando',text:'Preparando o envio ao mestre.',tone:'muted',checkedAt:0,hasRefresh:plan.refresh.length>0,refreshQueries:plan.refresh,expected:plan.expected,expectedSsid:plan.expectedSsid,followUntil:Date.now()+300000,followOta:plan.refresh.includes('ota'),followSync:plan.refresh.includes('sincronizacao'),syncGeneration:null};
+    const armBaseline = plan.action === 'liberar_parada_remota' ? state.master.controle_remoto : null;
     state.commandRuns.unshift(run);state.commandRuns.length=Math.min(state.commandRuns.length,12);renderMasterCommandHistory();
     state.busy=true;availability();
     message(plan.name+'…');
@@ -2075,6 +2963,25 @@
         updateRun(run,'Enviando','Enviando etapa '+(index+1)+' de '+plan.steps.length+' ao mestre.','warn');
         response=await postMaster(plan.steps[index].code,plan.steps[index].body,run);
         updateRun(run,'Resposta recebida','O mestre respondeu à etapa '+(index+1)+' de '+plan.steps.length+'. A execução posterior ainda pode estar em andamento.','warn');
+      }
+      if (plan.action === 'liberar_parada_remota') {
+        run.armRevision = armBaseline?.revisao;
+        run.armBaselineCut = Number(armBaseline?.ultimo_corte_rele) >>> 0;
+        run.armAcceptedAt = performance.now();
+        run.armPending = true;
+        // O Mestre aceita configurar até 120 s para concluir o armamento.
+        run.followUntil = Date.now() + 125000;
+        updateRun(run, 'Armamento solicitado', 'O Mestre recebeu o pedido. Aguardando a conclusão.', 'warn');
+        message('Pedido de armamento recebido pelo Mestre.');
+        void refreshControlState();
+        return;
+      }
+      if(plan.outputTest){
+        const title=plan.outputTest<3?'Teste solicitado':'Pulso finalizado';
+        const detail=title+'. Confira a resposta física na placa.';
+        updateRun(run,title,detail,'good');
+        message(detail,'success');
+        return;
       }
       if(plan.radio){
         const {target,profile}=plan.radio,radio=radioSettings[target];
@@ -2090,9 +2997,8 @@
       }
       run.followUntil=Date.now()+120000;
       if(plan.action==='wifi_restaurar_politica')for(const id of ['wifi-attempts','wifi-attempt-time','wifi-retry-interval','wifi-session-limit'])delete $(id).dataset.edited;
-      if(plan.action==='logs_terminal')$('terminal-log-permission').value='';
       let checked=0;const observed={};
-      for(const query of plan.refresh){const result=await masterQuery(query);if(result){checked++;observed[query]=result;run.checkedAt=Date.now();}if(query==='configuracao'&&result)observed.savedNetworks=await loadSavedNetworks(result.quantidade_redes_wifi);}
+      for(const query of plan.refresh){const result=await masterQuery(query);if(result){checked++;observed[query]=result;run.checkedAt=Date.now();}if(query==='configuracao'&&result&&plan.action.startsWith('wifi_'))observed.savedNetworks=await loadSavedNetworks(result.quantidade_redes_wifi);}
       if(plan.action==='wifi_test'||plan.action==='wifi_conectar_salva'){
         const saved=plan.saveNetwork&&observed.savedNetworks?.some(network=>network.ssid===plan.expectedSsid);
         const detail=plan.action==='wifi_conectar_salva'?' Rede já estava na lista salva.':plan.saveNetwork?(saved?' Rede encontrada na lista salva do mestre.':' O mestre aceitou o salvamento, mas a lista não confirmou a rede; atualize o estado para conferir.'):' Rede não salva, conforme solicitado.';
@@ -2128,7 +3034,6 @@
           const matches=observed.controle_remoto[plan.expected.field]===plan.expected.value;
           if(matches)clearConfirmedDraft(plan.input);
           updateRun(run,matches?'Comando confirmado':'Estado divergente',matches?'Valor confirmado no mestre.':'O mestre informou outro estado.',matches?'good':'warn');
-          if(matches&&plan.action==='liberar_parada_remota')document.querySelectorAll('.global-toast.emergency').forEach(toast=>toast.remove());
           message(plan.name+': '+(matches?'estado confirmado no mestre.':'o mestre informou outro estado.'),matches?'success':'error');
         }else if(observed.ajustes_desenvolvedor){
           const saved=confirmDeveloperDrafts(plan.developerDrafts,observed.ajustes_desenvolvedor);
@@ -2140,19 +3045,15 @@
           const matches=observed.simulador.ativo===plan.expected?.value;
           updateRun(run,matches?'Estado confirmado':'Estado divergente','O mestre informa telemetria '+(observed.simulador.ativo?'simulada':'real')+'. O padrão após reiniciar é '+(observed.simulador.padrao_firmware?'simulado':'real')+'.',matches?'good':'warn');
           message(plan.name+': '+(matches?'estado confirmado no mestre.':'o mestre informou outro estado.'),matches?'success':'error');
-        }else if(observed.sensores||observed.logs_terminal){
-          const sensor=plan.expectedSensor,log=plan.expectedLog,data=observed.logs_terminal;
-          const actualLog=log&&data?[data.nivel_global,Number(data.apenas_avisos_projeto),Number(data.cores),data.fontes?.find(item=>item.id===log.source)?.nivel][log.type]:null;
-          const matches=sensor?(observed.sensores.ativos&sensor.mask)===(sensor.enabled?sensor.mask:0):actualLog===log.level;
+        }else if(observed.sensores){
+          const sensor=plan.expectedSensor;
+          const matches=(observed.sensores.ativos&sensor.mask)===(sensor.enabled?sensor.mask:0);
           const detail=matches?'Estado confirmado no mestre.':'O mestre informou outro estado.';
           updateRun(run,matches?'Confirmado':'Estado divergente',detail,matches?'good':'warn');
           message(detail,matches?'success':'warning');
         }else if(plan.action==='wifi_restaurar_politica'&&observed.configuracao){
           updateRun(run,'Política consultada','Valores atualizados no formulário.', 'good');
           message('Política padrão restaurada.','success');
-        }else if(plan.steps[0].code==='alternar_relatorios'&&observed.configuracao){
-          updateRun(run,'Estado consultado','Relatórios no mestre: '+(observed.configuracao.relatorios_pausados?'pausados':'ativos')+'. A consulta mostra o estado atual após a solicitação.','good');
-          message('Relatórios '+(observed.configuracao.relatorios_pausados?'pausados':'ativos')+' no mestre.','success');
         }else if(observed.wifi){
           updateRun(run,'Wi-Fi consultado',observed.wifi.conectado?'Mestre conectado a '+(observed.wifi.rede||'uma rede não identificada')+'.':'O mestre ainda não informa conexão Wi-Fi ativa. Consulte novamente após a operação.','warn');
           message(plan.name+': comando recebido. Confira o estado do Wi-Fi.');
@@ -2182,7 +3083,7 @@
     finally{state.busy=false;availability();}
   }
   const criticalConfirmationActions=new Set([
-    'permitir_re','liberar_parada_remota','zerar_percurso','ajuste_desenvolvedor','salvar_radio_satelite',
+    'permitir_re','liberar_parada_remota','ajuste_desenvolvedor','salvar_radio_satelite',
     'autorizar_mestre','autorizar_equipe','autorizar_visitantes','autorizar_todos'
   ]);
   const armingConfirmationMinMs=3000;
@@ -2245,7 +3146,7 @@
       const plan=buildPlan(action,button);
       if(plan.refresh.includes('controle_remoto')&&!criticalConfirmationActions.has(action)){executePlan(plan);return;}
       state.pending=plan;
-      const destructive=['zerar_percurso','wifi_excluir_salva','wifi_primary','wifi_restaurar_principal','wifi_restaurar_politica','cancelar_ota'].includes(action)||button.dataset.sensorValue==='0';
+      const destructive=['wifi_excluir_salva','wifi_primary','wifi_restaurar_principal','wifi_restaurar_politica','cancelar_ota'].includes(action)||button.dataset.sensorValue==='0';
       showCommandConfirmation(plan,destructive);
     }catch(error){
       if(wifiAction){$('wifi-form-error').textContent=error.message;$('wifi-form-error').hidden=false;$('wifi-form-error').scrollIntoView({block:'nearest'});}
@@ -2369,23 +3270,27 @@
   });
   $('refresh-wifi-state').addEventListener('click',async()=>{
     if(state.busy)return;state.busy=true;availability();
+    set('refresh-wifi-state','Atualizando…');
     try{
-      if(!await masterQuery('wifi')){set('wifi-command-state','Sem resposta do mestre. O estado da rede não pôde ser confirmado agora.');return;}
+      await masterQuery('wifi');
       const config=await masterQuery('configuracao');
       if(config)await loadSavedNetworks(config.quantidade_redes_wifi);
-    }finally{state.busy=false;availability();}
+      else markSavedNetworksUnconfirmed();
+    }finally{
+      set('refresh-wifi-state','Atualizar estado e redes');
+      state.busy=false;availability();
+    }
+  });
+  $('wifi-master').closest('[data-command-view]').addEventListener('commandenter',()=>{
+    state.lastNetworksPoll=0;
+    void pollCommandStates();
   });
   function formatCsvTimestamp(time) {
-    const offset = -new Date(time).getTimezoneOffset();
-    const local = new Date(time + offset * 60000).toISOString().slice(0, -1);
-    const absolute = Math.abs(offset);
-    const hours = String(Math.floor(absolute / 60)).padStart(2, '0');
-    const minutes = String(absolute % 60).padStart(2, '0');
-    return local + (offset < 0 ? '-' : '+') + hours + ':' + minutes;
+    return new Date(time - 3 * 3600000).toISOString().slice(0, -1) + '-03:00';
   }
 
   $('export-csv').addEventListener('click', () => {
-    const rows = ['horario_local;origem;velocidade_kmh;aceleracao_ms2;potencia_w;corrente_a;tensao_v'];
+    const rows = ['horario_brasilia;origem;velocidade_kmh;aceleracao_ms2;potencia_w;corrente_a;tensao_v'];
     for (const sample of state.samples.filter(point => !point.gap)) {
       rows.push([formatCsvTimestamp(sample.time), sample.simulated ? 'simulado' : 'mestre',
         sample.speed, sample.accel, sample.power, sample.current, sample.voltage].join(';'));
@@ -2393,7 +3298,7 @@
     const url = URL.createObjectURL(new Blob([rows.join('\n')], {type:'text/csv;charset=utf-8'}));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'nexus-telemetria-' + new Date().toISOString().slice(0, 19).replace(/:/g, '-') + '.csv';
+    link.download = 'nexus-telemetria-' + formatCsvTimestamp(Date.now()).slice(0, 19).replace(/:/g, '-') + '.csv';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
@@ -2405,6 +3310,35 @@
   }
   const themeRoot = document.documentElement;
   const themeToggle = $('theme-toggle');
+  const displayToggle = $('display-toggle');
+  const displayDialog = $('display-dialog');
+  const smoothingSelect = $('display-smoothing');
+  const fontSizeSelect = $('display-font-size');
+  const smoothingKey = 'nexus-equipe-transicao';
+  const fontSizeKey = 'nexus-equipe-fonte';
+  fontSizeSelect.value = themeRoot.dataset.fontScale || '100';
+  let fontScale = Number(fontSizeSelect.value) / 100;
+  try {
+    const saved = localStorage.getItem(smoothingKey);
+    if ([...smoothingSelect.options].some(option => option.value === saved)) smoothingSelect.value = saved;
+  } catch (_) { /* A preferência continua válida na página aberta. */ }
+  smoothing = Number(smoothingSelect.value);
+  displayToggle.addEventListener('click', () => displayDialog.showModal());
+  displayDialog.addEventListener('close', () => displayToggle.focus({preventScroll:true}));
+  smoothingSelect.addEventListener('change', () => {
+    smoothing = Number(smoothingSelect.value);
+    for (const item of Object.values(telemetryMotion.items)) {
+      if (item.frame) item.finish();
+    }
+    try { localStorage.setItem(smoothingKey, smoothingSelect.value); } catch (_) { /* Preferência desta sessão. */ }
+  });
+  fontSizeSelect.addEventListener('change', () => {
+    themeRoot.dataset.fontScale = fontSizeSelect.value;
+    fontScale = Number(fontSizeSelect.value) / 100;
+    try { localStorage.setItem(fontSizeKey, fontSizeSelect.value); } catch (_) { /* Preferência desta sessão. */ }
+    drawCharts();
+    if (state.tab in state.selected) drawDeviceChart(state.tab, state.selected[state.tab]);
+  });
   const chartTones = ['primary', 'secondary', 'tertiary'];
   let chartTheme;
 
@@ -2437,7 +3371,7 @@
     current:{label:'Corrente',unit:'A',digits:2},
     voltage:{label:'Tensão',unit:'V',digits:3},
     soc:{label:'SoC',unit:'%',digits:2},
-    autonomy:{label:'Autonomia · simulada',unit:'km',digits:2},
+    autonomy:{label:'Autonomia estimada',unit:'km',digits:2},
     shunt:{label:'Tensão no shunt · INA228',unit:'mV',digits:3},
     inaTemp:{label:'Temperatura · INA228',unit:'°C',digits:2},
     inaEnergy:{label:'Energia acumulada · INA228',unit:'Wh',digits:2},
@@ -2454,12 +3388,13 @@
     const step=Math.pow(10,Math.floor(Math.log10((max-min)/4)));
     return [key==='rtt'?0:Math.floor(min/step)*step,Math.ceil(max/step)*step];
   }
+  const chartFont = (size, weight = 400) => weight + ' ' + size * fontScale + 'px Segoe UI, sans-serif';
   const chartFrame=(w,h,expanded=false)=>{
-    const side=expanded?46:58,top=expanded?20:26,bottomMargin=expanded?24:29;
+    const side=(expanded?46:58)*fontScale,top=(expanded?20:26)*fontScale,bottomMargin=(expanded?24:29)*fontScale;
     return {left:side,right:Math.max(side+1,w-side),top,bottom:Math.max(top+1,h-bottomMargin)};
   };
   function drawChartGrid(ctx, {left, right, top, bottom}, start, end, height) {
-    ctx.font = '10px Segoe UI, sans-serif';
+    ctx.font = chartFont(10);
     ctx.lineWidth = 1;
     for (let i = 0; i <= 3; i++) {
       const y = top + (bottom - top) * i / 3;
@@ -2491,8 +3426,8 @@
     drawChartGrid(ctx, frame, start, end, h);
     series.slice(0,2).forEach((axis,index)=>{
       const [min,max]=axis.range;
-      ctx.fillStyle=axis.color;ctx.font='600 10px Segoe UI, sans-serif';ctx.textAlign=index?'right':'left';ctx.fillText(axis.unit,index?right:left,15);
-      ctx.font='10px Segoe UI, sans-serif';ctx.textAlign=index?'left':'right';
+      ctx.fillStyle=axis.color;ctx.font=chartFont(10,600);ctx.textAlign=index?'right':'left';ctx.fillText(axis.unit,index?right:left,15*fontScale);
+      ctx.font=chartFont(10);ctx.textAlign=index?'left':'right';
       for(let i=0;i<=3;i++){const gy=top+(bottom-top)*i/3,reading=max-(max-min)*i/3;ctx.fillText(axis.available?number(reading,Math.abs(max-min)<10?1:0):'—',index?right+7:left-7,gy+3);}
     });
     ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
@@ -2548,7 +3483,7 @@
       series.forEach(axis=>{if(!Number.isFinite(hover[axis.key]))return;const [min,max]=axis.range,py=bottom-(hover[axis.key]-min)/(max-min)*(bottom-top);ctx.fillStyle=axis.color;ctx.strokeStyle=chartTheme['marker-edge'];ctx.lineWidth=2;ctx.beginPath();ctx.arc(px,py,5,0,Math.PI*2);ctx.fill();ctx.stroke();});
     }
     ctx.restore();
-    if(!samples.some(s=>keys.some(key=>Number.isFinite(s[key])))){ctx.fillStyle=chartTheme.label;ctx.textAlign='center';ctx.font='12px Segoe UI, sans-serif';ctx.fillText(canvasId==='electric-chart'?'Aguardando medição elétrica':'Aguardando amostras disponíveis',w/2,h/2);}
+    if(!samples.some(s=>keys.some(key=>Number.isFinite(s[key])))){ctx.fillStyle=chartTheme.label;ctx.textAlign='center';ctx.font=chartFont(12);ctx.fillText(canvasId==='electric-chart'?'Aguardando medição elétrica':'Aguardando amostras disponíveis',w/2,h/2,w-12);}
   }
   function drawCharts(){
     plot('motion-chart',['speed','accel']);plot('electric-chart',selectedElectricKeys());
@@ -2571,11 +3506,11 @@
     const x=t=>left+(t-start)/(end-start)*(right-left);
     const series=selectedDeviceCharts(id).map(option=>{const key=option.key,values=history.filter(sample=>Object.prototype.hasOwnProperty.call(sample,key)).map(sample=>sample[key]).filter(Number.isFinite);return {...option,color:chartTheme[option.tone],values,range:['cpu','core0','core1','availability'].includes(key)?[0,100]:chartRange(key,values)};});
     drawChartGrid(ctx, frame, start, end, h);
-    series.forEach((axis,index)=>{const [min,max]=axis.range;ctx.fillStyle=axis.color;ctx.font='600 10px Segoe UI, sans-serif';ctx.textAlign=index?'right':'left';ctx.fillText(axis.unit,index?right:left,15);ctx.font='10px Segoe UI, sans-serif';ctx.textAlign=index?'left':'right';for(let i=0;i<=3;i++){const gy=top+(bottom-top)*i/3;ctx.fillText(axis.values.length?number(max-(max-min)*i/3,Math.abs(max-min)<10?1:0):'—',index?right+7:left-7,gy+3);}});
+    series.forEach((axis,index)=>{const [min,max]=axis.range;ctx.fillStyle=axis.color;ctx.font=chartFont(10,600);ctx.textAlign=index?'right':'left';ctx.fillText(axis.unit,index?right:left,15*fontScale);ctx.font=chartFont(10);ctx.textAlign=index?'left':'right';for(let i=0;i<=3;i++){const gy=top+(bottom-top)*i/3;ctx.fillText(axis.values.length?number(max-(max-min)*i/3,Math.abs(max-min)<10?1:0):'—',index?right+7:left-7,gy+3);}});
     ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
     series.forEach(axis=>{const [min,max]=axis.range,y=v=>bottom-(v-min)/(max-min)*(bottom-top);ctx.strokeStyle=axis.color;ctx.lineWidth=2.2;ctx.lineJoin='round';ctx.lineCap='round';ctx.beginPath();let open=false,last=null;history.filter(sample=>Object.prototype.hasOwnProperty.call(sample,axis.key)).forEach(sample=>{const reading=sample[axis.key];if(!Number.isFinite(reading)){open=false;return;}const px=x(sample.time),py=y(reading);if(open)ctx.lineTo(px,py);else ctx.moveTo(px,py);open=true;last={x:px,y:py};});ctx.stroke();if(last){ctx.fillStyle=axis.color;ctx.beginPath();ctx.arc(last.x,last.y,3.3,0,Math.PI*2);ctx.fill();}});
     ctx.restore();
-    if(!series.some(axis=>axis.values.length)){ctx.fillStyle=chartTheme.label;ctx.textAlign='center';ctx.font='12px Segoe UI, sans-serif';ctx.fillText('Aguardando leituras do dispositivo',w/2,h/2);}
+    if(!series.some(axis=>axis.values.length)){ctx.fillStyle=chartTheme.label;ctx.textAlign='center';ctx.font=chartFont(12);ctx.fillText('Aguardando leituras do dispositivo',w/2,h/2,w-12);}
   }
   function chartTooltip(canvasId,tipId,keys){
     const canvas=$(canvasId),tip=$(tipId);
@@ -2606,7 +3541,7 @@
     const queries=followup ? run.refreshQueries.filter(query=>query==='configuracao'||
       (liveCommandCards[query]&&!commandCardOpen(liveCommandCards[query]))) : [];
     const wifiOpen=commandCardOpen('wifi-master');
-    const settingsVisible=wifiOpen||commandCardOpen('operation-command');
+    const settingsVisible=wifiOpen||commandCardOpen('ota-command');
     if(settingsVisible&&now-(state.lastAuxPoll||0)>=30000&&!queries.includes('configuracao'))queries.push('configuracao');
     const readNetworks=wifiOpen&&now-(state.lastNetworksPoll||0)>=60000;
     if(!queries.length&&!readNetworks)return;
@@ -2630,11 +3565,12 @@
   async function pollRemote(){
     if(!liveReadingsAvailable()||state.polls.remoteCycle)return;
     const now=Date.now();
-    if(now-(state.lastLinkPoll||0)<10000)return;
+    if(now-(state.lastLinkPoll||0)<(state.masterPingFailures?2000:10000))return;
     state.lastLinkPoll=now;
     state.polls.remoteCycle=true;
     try{
       if(!await masterQuery('ping')){
+        if(!state.masterChecked||state.masterOnline)return;
         set('ota-state-checked','Mestre sem resposta. O estado acima é a última leitura recebida.');
         set('sync-checked','Mestre sem resposta. O estado acima é a última leitura recebida.');
         return;
@@ -2651,8 +3587,26 @@
   }
   const wifiPanels={equipe:{},visitantes:{}};
   function setupWifiPanel(group){
-    const panel=$('wifi-clients-'+group),label=group==='equipe'?'Equipe':'Visitantes';
-    panel.innerHTML='<div class="wifi-clients-head"><div><h2>Rede da '+label+'</h2><p>Celulares e outros dispositivos conectados ao painel deste ESP.</p></div><div class="wifi-clients-actions"><span class="wifi-clients-summary">Aguardando consulta</span><button type="button" class="button secondary wifi-clients-refresh">Atualizar</button></div></div><form class="wifi-client-settings"><label>Tempo máximo por conexão (min)<input type="number" min="0" max="1440" step="1" value="15" aria-label="Tempo máximo de conexão na rede '+label+'"></label><button type="submit" class="button">Salvar tempo</button><p>0 deixa a conexão sem limite. Um dispositivo desconectado pode entrar novamente.</p></form><p class="wifi-client-feedback" role="status" hidden></p><div class="wifi-client-list"><p class="wifi-client-empty">Aguardando lista de dispositivos.</p></div><p class="command-live-meta wifi-client-checked">Nenhuma consulta concluída.</p>';
+    const panel=$('wifi-clients-'+group),title=group==='equipe'?'Rede da Equipe':'Rede de Visitantes';
+    panel.innerHTML=`
+      <header class="wifi-clients-head">
+        <div>
+          <h3 id="wifi-clients-title-${group}">${title}</h3>
+          <p class="wifi-clients-summary">Aguardando consulta</p>
+        </div>
+        <button type="button" class="button secondary wifi-clients-refresh" aria-label="Atualizar lista de dispositivos · ${title}">Atualizar</button>
+      </header>
+      <p class="command-live-meta wifi-client-checked" role="status" hidden></p>
+      <div class="wifi-client-list" hidden></div>
+      <details class="wifi-client-limit">
+        <summary><span>Limite por conexão</span><span class="wifi-client-limit-value">—</span></summary>
+        <form class="wifi-client-settings">
+          <label>Tempo máximo (min)<input type="number" min="0" max="1440" step="1" value="15" aria-describedby="wifi-client-limit-help-${group}"></label>
+          <button type="submit" class="button">Salvar limite</button>
+          <p id="wifi-client-limit-help-${group}">Use 0 para deixar a conexão sem limite. Ao cair, o dispositivo pode se conectar novamente.</p>
+        </form>
+      </details>
+      <p class="wifi-client-feedback" role="status" hidden></p>`;
     panel.querySelector('.wifi-clients-refresh').addEventListener('click',()=>pollWifiClients(group,true));
     const form=panel.querySelector('form');
     form.addEventListener('submit',async event=>{
@@ -2675,6 +3629,7 @@
   async function pollWifiClients(group,force=false){
     const view=wifiPanels[group];if(view.busy||document.hidden&&!force)return;view.busy=true;
     const panel=$('wifi-clients-'+group),list=panel.querySelector('.wifi-client-list');
+    const notice=panel.querySelector('.wifi-client-checked');
     try{
       let data;
       if(group==='equipe')data=await getJSON('/api/wifi/clientes',7000);
@@ -2682,10 +3637,14 @@
       view.data=data;view.checked=Date.now();
       const count=Number(data.quantidade_total??data.quantidade??data.clientes.length);
       set(group+'-client-count',String(count));
-      panel.querySelector('.wifi-clients-summary').textContent=count+' conectado(s)';
-      const field=panel.querySelector('.wifi-client-settings input');if(document.activeElement!==field)field.value=String(data.limite_sessao_minutos??15);
+      panel.querySelector('.wifi-clients-summary').textContent=count
+        ? count+(count===1?' dispositivo conectado':' dispositivos conectados')
+        : 'Nenhum dispositivo conectado';
+      const minutes = data.limite_sessao_minutos ?? 15;
+      panel.querySelector('.wifi-client-limit-value').textContent=minutes===0?'Sem limite':minutes+' min';
+      const field=panel.querySelector('.wifi-client-settings input');if(document.activeElement!==field)field.value=String(minutes);
       list.replaceChildren();
-      if(!data.clientes.length){const empty=document.createElement('p');empty.className='wifi-client-empty';empty.textContent='Nenhum dispositivo conectado agora.';list.append(empty);}
+      list.hidden=!data.clientes.length;
       data.clientes.forEach(client=>{
         const row=document.createElement('div'),mac=document.createElement('strong'),duration=document.createElement('span'),button=document.createElement('button');
         row.className='wifi-client-row';mac.textContent=client.mac;duration.dataset.connectedMs=String(Number(client.conectado_ms)||0);duration.dataset.checkedAt=String(view.checked);duration.textContent='Conectado há '+age(Number(client.conectado_ms)||0);
@@ -2693,8 +3652,11 @@
         button.addEventListener('click',async()=>{if(!confirm('Desconectar '+client.mac+' da rede '+(group==='equipe'?'Equipe':'Visitantes')+'?'))return;button.disabled=true;try{await wifiCommand(group,'kick',client.mac);wifiFeedback(group,'Desconexão solicitada para '+client.mac+'.','good');await pollWifiClients(group,true);}catch(error){wifiFeedback(group,'Resposta não confirmada para '+client.mac+': '+error.message+'. Consulte a lista novamente.','bad');}finally{button.disabled=false;}});
         row.append(mac,duration,button);list.append(row);
       });
-      panel.querySelector('.wifi-client-checked').textContent='Consultado às '+new Date(view.checked).toLocaleTimeString('pt-BR')+'. O limite é por conexão, não é o prazo do endereço IP.';
-    }catch(error){panel.querySelector('.wifi-client-checked').textContent='Não foi possível consultar a rede: '+error.message+'. Os dados anteriores podem estar desatualizados.';}
+      notice.hidden=true;
+    }catch(error){
+      notice.textContent='Não foi possível consultar a rede. '+(view.data?'A lista exibe a última consulta.':'Atualize para tentar novamente.');
+      notice.hidden=false;
+    }
     finally{view.busy=false;}
   }
   setupWifiPanel('equipe');setupWifiPanel('visitantes');
@@ -2703,10 +3665,15 @@
     void pollWifiClients('equipe');
     if(state.masterOnline)void pollWifiClients('visitantes');
   }
-  $('wifi-local').closest('details').addEventListener('toggle',pollVisibleWifiClients);
+  $('wifi-local').closest('[data-command-view]').addEventListener('commandenter',pollVisibleWifiClients);
   setInterval(pollVisibleWifiClients,10000);
+  setInterval(()=>{
+    if(!commandCardOpen('autonomy-command'))return;
+    renderAutonomyClock();
+    if(autonomyActive()||autonomyState?.estado===6||autonomyUnconfirmedStart||Date.now()-autonomyLastPoll>=4000)void readAutonomy();
+  },1000);
   setInterval(()=>{document.querySelectorAll('.wifi-client-row span[data-connected-ms]').forEach(el=>{el.textContent='Conectado há '+age(Number(el.dataset.connectedMs)+Date.now()-Number(el.dataset.checkedAt));});},1000);
   showTab(location.hash.slice(1));renderEvents();renderMasterCommandHistory();availability();updateStatus();
   pollTelemetry();pollVisibleWifiClients();
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden){state.lastLinkPoll=0;state.lastCommandPoll=0;state.lastAuxPoll=0;pollTelemetry();pollVisibleWifiClients();}});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){state.lastLinkPoll=0;state.lastCommandPoll=0;state.lastAuxPoll=0;pollTelemetry();pollVisibleWifiClients();void readAutonomy();}});
 })();

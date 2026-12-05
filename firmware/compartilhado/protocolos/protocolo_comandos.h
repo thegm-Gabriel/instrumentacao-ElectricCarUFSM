@@ -19,6 +19,7 @@
 #define COMANDO_OTA_MESTRE_VALIDADO 12u
 #define COMANDO_OTA_MESTRE_VALIDACAO_FALHOU 13u
 #define COMANDO_OTA_MESTRE_REVERTIDO 14u
+#define COMANDO_OTA_MESTRE_REDE_INDISPONIVEL 15u
 
 #define CAPACIDADE_COMANDO_PING (1u << 0)
 #define CAPACIDADE_COMANDO_VERSAO (1u << 1)
@@ -41,9 +42,18 @@
 #define CAPACIDADE_COMANDO_PERMISSAO_REVERSAO (1u << 18)
 #define CAPACIDADE_COMANDO_DAC_ISOLADO (1u << 20)
 #define CAPACIDADE_COMANDO_AJUSTES_DESENVOLVEDOR (1u << 21)
+#define CAPACIDADE_COMANDO_ARQUIVOS_SD (1u << 22)
+#define CAPACIDADE_COMANDO_TESTE_INDICADORES (1u << 23)
+#define CAPACIDADE_COMANDO_TESTE_TRACAO_BANCADA (1u << 24)
+#define CAPACIDADE_COMANDO_TESTE_BUZZER_CONTINUO (1u << 25)
+#define CAPACIDADE_COMANDO_REGISTRO_AUTONOMIA (1u << 26)
+#define CAPACIDADE_COMANDO_FECHAR_ENSAIO (1u << 27)
 
 #define COMANDO_FORMATO_DIAGNOSTICO_MESTRE 1u
 #define COMANDO_FORMATO_SENSORES_MESTRE 1u
+#define COMANDO_FORMATO_SENSORES_COM_DISPOSITIVOS 2u
+// Bit adicional em validos, separado da validade do pedal para o controle.
+#define COMANDO_SENSORES_ADC_AMOSTRADO (1u << 7)
 #define COMANDO_FORMATO_LOGS_TERMINAL 1u
 #define COMANDO_FONTES_LOG_TERMINAL 18u
 #define COMANDO_NIVEL_LOG_AVISOS 2u
@@ -59,6 +69,7 @@
 #define SINCRONIZACAO_MESTRE_CARTAO_DISPONIVEL (1u << 1)
 #define SINCRONIZACAO_MESTRE_EM_ANDAMENTO (1u << 2)
 #define SINCRONIZACAO_MESTRE_AGUARDANDO_CONFIRMACAO (1u << 3)
+#define SINCRONIZACAO_MESTRE_FALHA_LOG_SD (1u << 4)
 #define DIAGNOSTICO_MESTRE_CPU_VALIDO (1u << 0)
 #define DIAGNOSTICO_MESTRE_TEMPERATURA_VALIDA (1u << 1)
 #define DIAGNOSTICO_MESTRE_PSRAM_DISPONIVEL (1u << 2)
@@ -109,7 +120,180 @@ typedef enum {
     COMANDO_OBTER_AJUSTES_DESENVOLVEDOR = 45,
     COMANDO_AJUSTAR_RADIO_SATELITE = 46,
     COMANDO_OBTER_AJUSTES_DESENVOLVEDOR_EXTRAS = 47,
+    COMANDO_AUTORIZAR_ARQUIVOS_SD = 48,
+    COMANDO_LISTAR_ARQUIVO_SD = 49,
+    COMANDO_LER_ARQUIVO_SD = 50,
+    COMANDO_CATALOGO_ARQUIVOS_SD = 51,
+    COMANDO_LER_ARQUIVO_SD_RAPIDO = 52,
+    COMANDO_REGISTRO_AUTONOMIA = 53,
+    COMANDO_LIMPAR_CARTAO_SD = 54,
+    COMANDO_OBTER_CONSUMO_VEICULO = 55,
 } codigo_comando_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t tempo_mestre_ms;
+    float consumo_medio_wh_km;
+    uint8_t valido;
+    uint8_t simulado;
+} resposta_consumo_veiculo_t;
+
+enum { LIMPEZA_SD_OCIOSA, LIMPEZA_SD_EM_ANDAMENTO, LIMPEZA_SD_CONCLUIDA, LIMPEZA_SD_FALHOU };
+typedef struct __attribute__((packed)) {
+    uint32_t sessao;
+    uint8_t iniciar;
+} solicitacao_limpeza_sd_t;
+typedef struct __attribute__((packed)) {
+    uint32_t excluidos;
+    uint8_t etapa;
+} resposta_limpeza_sd_t;
+
+#define ARQUIVO_SD_NOME_MAX 48u
+// 236 bytes de carga + 20 de enquadramento cabem na fila UART de 256 bytes.
+#define ARQUIVO_SD_CARGA_RAPIDA_MAX 236u
+#define ARQUIVO_SD_BLOCO_BYTES (COMANDO_TAMANHO_MAXIMO_CARGA - 4u)
+#define ARQUIVO_SD_BLOCO_RAPIDO_BYTES (ARQUIVO_SD_CARGA_RAPIDA_MAX - 4u)
+#define ARQUIVO_SD_ITENS_POR_CONSULTA 2u
+enum {
+    ARQUIVO_SD_LOGS = 0,
+    ARQUIVO_SD_TELEMETRIA = 1,
+    ARQUIVO_SD_TELEMETRIA_ENVIADA = 2,
+    ARQUIVO_SD_TELEMETRIA_EM_GRAVACAO = 3,
+    ARQUIVO_SD_AUTONOMIA = 4,
+};
+
+#define AUTONOMIA_NOME_BYTES 32u
+#define AUTONOMIA_OBSERVACAO_BYTES 52u
+#define AUTONOMIA_CONDUTOR_BYTES 32u
+#define AUTONOMIA_DURACAO_MAX_S 86400u
+#define AUTONOMIA_DISTANCIA_MAX_M 1000000u
+
+enum {
+    AUTONOMIA_INICIAR = 1, AUTONOMIA_PARAR = 2, AUTONOMIA_ADICIONAR_CICLO = 3,
+    AUTONOMIA_GRAVAR_SESSAO = 4, AUTONOMIA_FECHAR_ENSAIO = 5,
+};
+enum { AUTONOMIA_TESTE_VELOCIDADE = 1, AUTONOMIA_TESTE_CONSUMO = 2 };
+enum { AUTONOMIA_ASFALTO, AUTONOMIA_GRAMA, AUTONOMIA_TERRA, AUTONOMIA_MISTO, AUTONOMIA_OUTRO_PISO };
+enum {
+    AUTONOMIA_OCIOSO, AUTONOMIA_ABRINDO, AUTONOMIA_GRAVANDO,
+    AUTONOMIA_FECHANDO, AUTONOMIA_CONCLUIDO, AUTONOMIA_FALHOU,
+    AUTONOMIA_CONSOLIDANDO, AUTONOMIA_ENSAIO_FECHADO,
+};
+enum {
+    AUTONOMIA_SEM_MOTIVO, AUTONOMIA_MANUAL, AUTONOMIA_TEMPO, AUTONOMIA_DISTANCIA,
+    AUTONOMIA_NOME_EXISTENTE, AUTONOMIA_ERRO_SD, AUTONOMIA_ARQUIVO_INEXISTENTE,
+    AUTONOMIA_CSV_INCOMPATIVEL,
+    AUTONOMIA_SD_ABRIR, AUTONOMIA_SD_ESCREVER, AUTONOMIA_SD_SINCRONIZAR,
+    AUTONOMIA_SD_FECHAR, AUTONOMIA_SD_VERIFICAR,
+    AUTONOMIA_SD_VERIFICAR_CABECALHO, AUTONOMIA_SD_SEM_ESPACO,
+    AUTONOMIA_SEM_SESSOES, AUTONOMIA_CSV_FECHADO,
+};
+
+typedef struct __attribute__((packed)) {
+    uint32_t duracao_s;
+    uint32_t distancia_m;
+    uint8_t operacao;
+    uint8_t tipo;
+    uint8_t piso;
+    uint8_t reservado;
+    char nome[AUTONOMIA_NOME_BYTES];
+    char observacao[AUTONOMIA_OBSERVACAO_BYTES];
+    char condutor[AUTONOMIA_CONDUTOR_BYTES];
+} solicitacao_registro_autonomia_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t amostras;
+    uint32_t tempo_ms;
+    uint32_t ciclo;
+    uint32_t duracao_s;
+    union {
+        uint32_t distancia_m;
+        float velocidade_media_consolidada_kmh; /* Somente em AUTONOMIA_ENSAIO_FECHADO. */
+    };
+    float distancia_km;
+    float consumo_medio_wh_km;
+    float soc_consumido_pp;
+    float corrente_media_a;
+    float tensao_media_v;
+    float carga_liquida_ah;
+    float energia_liquida_wh;
+    float velocidade_maxima_kmh;
+    float tempo_eletrico_valido_s;
+    uint8_t estado;
+    uint8_t motivo;
+    uint8_t cartao_disponivel;
+    char arquivo[ARQUIVO_SD_NOME_MAX];
+} resposta_registro_autonomia_t;
+
+static inline int autonomia_caractere_nome(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+
+static inline int autonomia_tipo_teste_valido(uint32_t tipo)
+{
+    return tipo == AUTONOMIA_TESTE_CONSUMO || tipo == AUTONOMIA_TESTE_VELOCIDADE;
+}
+
+static inline int autonomia_nome_valido(const char nome[AUTONOMIA_NOME_BYTES])
+{
+    if (!nome[0] || !memchr(nome, 0, AUTONOMIA_NOME_BYTES)) return 0;
+    for (const char* c = nome; *c; ++c) if (!autonomia_caractere_nome(*c)) return 0;
+    return 1;
+}
+
+static inline int autonomia_configuracao_valida(const solicitacao_registro_autonomia_t* p)
+{
+    if (!autonomia_nome_valido(p->nome) ||
+        !memchr(p->observacao, 0, sizeof(p->observacao)) ||
+        !p->condutor[0] || !memchr(p->condutor, 0, sizeof(p->condutor)) ||
+        !autonomia_tipo_teste_valido(p->tipo) || p->piso > AUTONOMIA_OUTRO_PISO || p->reservado != 0 ||
+        p->duracao_s > AUTONOMIA_DURACAO_MAX_S || p->distancia_m > AUTONOMIA_DISTANCIA_MAX_M) return 0;
+    if (strspn(p->condutor, " ") == strlen(p->condutor)) return 0;
+    for (const unsigned char* c = (const unsigned char*)p->observacao; *c; ++c)
+        if (*c < 32 || *c == 127) return 0;
+    for (const unsigned char* c = (const unsigned char*)p->condutor; *c; ++c)
+        if (*c < 32 || *c == 127) return 0;
+    return 1;
+}
+
+typedef struct __attribute__((packed)) {
+    uint32_t sessao;
+    uint32_t posicao; /* Índice no catálogo ou offset em bytes na leitura. */
+    uint8_t tipo;
+    char nome[ARQUIVO_SD_NOME_MAX];
+} solicitacao_arquivo_sd_t;
+
+enum { ARQUIVOS_SD_ORDEM_CARTAO = 0, ARQUIVOS_SD_MAIS_RECENTES = 1 };
+
+typedef struct __attribute__((packed)) {
+    solicitacao_arquivo_sd_t arquivo;
+    uint8_t ordem;
+} solicitacao_catalogo_arquivo_sd_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t tamanho;
+    char nome[ARQUIVO_SD_NOME_MAX]; /* Nome vazio encerra a listagem. */
+} resposta_item_arquivo_sd_t;
+
+typedef struct __attribute__((packed)) {
+    resposta_item_arquivo_sd_t arquivo;
+    uint32_t modificado_em_s;
+} item_catalogo_arquivo_sd_t;
+
+typedef struct __attribute__((packed)) {
+    item_catalogo_arquivo_sd_t itens[ARQUIVO_SD_ITENS_POR_CONSULTA];
+} resposta_catalogo_arquivo_sd_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t tamanho;
+    uint8_t bytes[ARQUIVO_SD_BLOCO_BYTES];
+} resposta_trecho_arquivo_sd_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t tamanho;
+    uint8_t bytes[ARQUIVO_SD_BLOCO_RAPIDO_BYTES];
+} resposta_trecho_rapido_arquivo_sd_t;
 
 // Uma única ação estruturada transporta as operações do menu serial sem
 // reproduzir na UART o estado interativo do terminal físico.
@@ -146,7 +330,30 @@ typedef enum {
     ACAO_MESTRE_DEFINIR_LOGS_TERMINAL = 30,
     ACAO_MESTRE_PERMITIR_REVERSAO = 31,
     ACAO_MESTRE_DEFINIR_AJUSTE_DESENVOLVEDOR = 32,
+    ACAO_MESTRE_TESTAR_SAIDA = 33,
 } acao_mestre_t;
+
+typedef enum {
+    TESTE_SAIDA_BUZZER = 1,
+    TESTE_SAIDA_LEDS = 2,
+    TESTE_SAIDA_RELE = 3,
+    TESTE_SAIDA_DAC = 4,
+} teste_saida_mestre_t;
+
+#define TESTE_BUZZER_FREQUENCIA_MIN_HZ 200u
+#define TESTE_BUZZER_FREQUENCIA_MAX_HZ 5000u
+#define TESTE_BUZZER_FREQUENCIA_PADRAO_HZ 2000u
+#define TESTE_BUZZER_DURACAO_MIN_MS 100u
+#define TESTE_BUZZER_DURACAO_MAX_MS 10000u
+#define TESTE_BUZZER_DURACAO_PADRAO_MS 2000u
+
+static inline int teste_buzzer_parametros_validos(uint32_t frequencia_hz, uint32_t duracao_ms)
+{
+    return frequencia_hz >= TESTE_BUZZER_FREQUENCIA_MIN_HZ &&
+           frequencia_hz <= TESTE_BUZZER_FREQUENCIA_MAX_HZ &&
+           duracao_ms >= TESTE_BUZZER_DURACAO_MIN_MS &&
+           duracao_ms <= TESTE_BUZZER_DURACAO_MAX_MS;
+}
 
 typedef enum {
     AJUSTE_LOG_TERMINAL_GLOBAL = 0,
@@ -161,8 +368,14 @@ typedef enum {
     SENSOR_MESTRE_ENCODERS = 2,
     SENSOR_MESTRE_INA228 = 3,
     SENSOR_MESTRE_TEMPERATURA_ESP = 4,
+    SENSOR_MESTRE_OLED = 5,
     SENSOR_MESTRE_TODOS = 255,
 } sensor_mestre_t;
+
+static inline int sensor_mestre_afeta_tracao(uint8_t sensor)
+{
+    return sensor == SENSOR_MESTRE_ADC || sensor == SENSOR_MESTRE_ENCODERS || sensor == SENSOR_MESTRE_TODOS;
+}
 
 typedef enum {
     RESPOSTA_COMANDO_OK = 0,
@@ -377,8 +590,8 @@ typedef struct __attribute__((packed)) {
     char tarefa_menor_pilha[15];
 } resposta_diagnostico_mestre_t;
 
-// As máscaras usam os índices sensor_mestre_t de 0 a 4. Somente os bits
-// em `validos` indicam medições reais e disponíveis.
+// As máscaras usam os índices sensor_mestre_t. O bit ADC_AMOSTRADO indica
+// que adc_bruto contém uma amostra, inclusive quando o sinal é inválido.
 typedef struct __attribute__((packed)) {
     uint8_t versao_formato;
     uint8_t ativos;
@@ -403,7 +616,13 @@ typedef struct __attribute__((packed)) {
     uint32_t i2c_sondagens_ok;
     uint32_t i2c_enderecos_ausentes;
     int32_t i2c_ultimo_erro;
+    uint8_t pausaveis;
+    uint8_t oled_endereco;
+    uint32_t oled_erros;
+    int32_t oled_ultimo_erro;
 } resposta_sensores_mestre_t;
+
+#define RESPOSTA_SENSORES_MESTRE_TAMANHO_LEGADO offsetof(resposta_sensores_mestre_t, pausaveis)
 
 typedef struct __attribute__((packed)) {
     uint8_t versao_formato;
@@ -571,7 +790,12 @@ typedef struct __attribute__((packed)) {
 #define COMANDO_TAMANHO_MAXIMO_QUADRO \
     (COMANDO_TAMANHO_CABECALHO + COMANDO_TAMANHO_MAXIMO_CARGA + COMANDO_TAMANHO_CRC)
 
+#define COMANDO_TAMANHO_MAXIMO_QUADRO_ARQUIVO \
+    (COMANDO_TAMANHO_CABECALHO + ARQUIVO_SD_CARGA_RAPIDA_MAX + COMANDO_TAMANHO_CRC)
+
 #ifdef __cplusplus
+static_assert(sizeof(resposta_catalogo_arquivo_sd_t) <= COMANDO_TAMANHO_MAXIMO_CARGA);
+static_assert(sizeof(resposta_trecho_rapido_arquivo_sd_t) == ARQUIVO_SD_CARGA_RAPIDA_MAX);
 static_assert(sizeof(cabecalho_quadro_comando_t) == 16,
               "O cabeçalho de comando deve ter 16 bytes");
 static_assert(sizeof(resposta_comando_ota_t) <= COMANDO_TAMANHO_MAXIMO_CARGA,
@@ -655,6 +879,14 @@ static inline size_t protocolo_comandos_tamanho_quadro(uint16_t tamanho_carga)
     return COMANDO_TAMANHO_CABECALHO + tamanho_carga + COMANDO_TAMANHO_CRC;
 }
 
+static inline size_t protocolo_comandos_limite_carga(
+    uint8_t tipo, uint8_t origem, uint8_t destino, uint16_t comando)
+{
+    return tipo == TIPO_QUADRO_COMANDO_RESPOSTA && origem == NO_COMANDO_MESTRE &&
+        destino == NO_COMANDO_EQUIPE && comando == COMANDO_LER_ARQUIVO_SD_RAPIDO
+        ? ARQUIVO_SD_CARGA_RAPIDA_MAX : COMANDO_TAMANHO_MAXIMO_CARGA;
+}
+
 static inline int protocolo_comandos_validar_quadro(const uint8_t *quadro,
                                                      size_t tamanho)
 {
@@ -672,7 +904,8 @@ static inline int protocolo_comandos_validar_quadro(const uint8_t *quadro,
         cabecalho.origem == cabecalho.destino ||
         cabecalho.comando == 0 || cabecalho.solicitacao == 0 ||
         cabecalho.reservado != 0 ||
-        cabecalho.tamanho_carga > COMANDO_TAMANHO_MAXIMO_CARGA ||
+        cabecalho.tamanho_carga > protocolo_comandos_limite_carga(
+            cabecalho.tipo, cabecalho.origem, cabecalho.destino, cabecalho.comando) ||
         tamanho != protocolo_comandos_tamanho_quadro(cabecalho.tamanho_carga)) return 0;
     if (cabecalho.tipo == TIPO_QUADRO_COMANDO_SOLICITACAO &&
         cabecalho.resultado != RESPOSTA_COMANDO_OK) return 0;
@@ -695,7 +928,7 @@ static inline size_t protocolo_comandos_montar_quadro(
         !protocolo_comandos_no_valido(origem) ||
         !protocolo_comandos_no_valido(no_destino) || origem == no_destino ||
         comando == 0 || solicitacao == 0 ||
-        tamanho_carga > COMANDO_TAMANHO_MAXIMO_CARGA ||
+        tamanho_carga > protocolo_comandos_limite_carga(tipo, origem, no_destino, comando) ||
         (tamanho_carga != 0 && carga == NULL) ||
         (tipo == TIPO_QUADRO_COMANDO_SOLICITACAO &&
          resultado != RESPOSTA_COMANDO_OK)) return 0;

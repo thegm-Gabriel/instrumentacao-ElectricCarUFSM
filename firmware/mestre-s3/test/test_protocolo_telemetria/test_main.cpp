@@ -79,6 +79,25 @@ void testar_crc_detecta_corrupcao() {
     TEST_ASSERT_FALSE(protocolo_telemetria_pacote_valido(&pacote));
 }
 
+void testar_potencia_fracionaria() {
+    auto pacote = criar_pacote_valido();
+    pacote.potencia_w = -12;
+    TEST_ASSERT_EQUAL_FLOAT(-12.0f, protocolo_telemetria_potencia_w(&pacote));
+
+    pacote.estado_mpu |= TELEMETRIA_ELETRICA_VALIDA;
+    pacote.estado_ina = TELEMETRIA_SOC_ESTIMADO;
+    protocolo_telemetria_definir_potencia(&pacote, -7);
+    TEST_ASSERT_EQUAL_FLOAT(-0.4375f, protocolo_telemetria_potencia_w(&pacote));
+    protocolo_telemetria_definir_potencia(&pacote, 204);
+    TEST_ASSERT_EQUAL_FLOAT(12.75f, protocolo_telemetria_potencia_w(&pacote));
+    TEST_ASSERT_EQUAL_UINT8(TELEMETRIA_SOC_ESTIMADO,
+                            pacote.estado_ina & TELEMETRIA_ESTADO_INA_MASCARA);
+    TEST_ASSERT_TRUE(protocolo_telemetria_conteudo_valido(&pacote));
+
+    pacote.estado_mpu &= (uint8_t)~TELEMETRIA_ELETRICA_VALIDA;
+    TEST_ASSERT_FALSE(protocolo_telemetria_conteudo_valido(&pacote));
+}
+
 void testar_limites_de_conteudo() {
     pacote_telemetria_t pacote = criar_pacote_valido();
     pacote.carga_decimos_percentual = 1001;
@@ -209,15 +228,44 @@ void testar_quadro_ota_maximo_e_crc32() {
     TEST_ASSERT_FALSE(protocolo_ota_satelites_validar_quadro(quadro, tamanho));
 }
 
+void testar_resposta_rapida_de_arquivo() {
+    const resposta_trecho_rapido_arquivo_sd_t trecho{};
+    uint8_t quadro[COMANDO_TAMANHO_MAXIMO_QUADRO_ARQUIVO]{};
+    TEST_ASSERT_EQUAL_UINT32(0, protocolo_comandos_montar_quadro(
+        quadro, sizeof(quadro), TIPO_QUADRO_COMANDO_RESPOSTA, NO_COMANDO_MESTRE,
+        NO_COMANDO_EQUIPE, COMANDO_LER_ARQUIVO_SD, 1, RESPOSTA_COMANDO_OK,
+        &trecho, sizeof(trecho)));
+    TEST_ASSERT_EQUAL_UINT32(0, protocolo_comandos_montar_quadro(
+        quadro, sizeof(quadro), TIPO_QUADRO_COMANDO_RESPOSTA, NO_COMANDO_MESTRE,
+        NO_COMANDO_VISITANTES, COMANDO_LER_ARQUIVO_SD_RAPIDO, 1, RESPOSTA_COMANDO_OK,
+        &trecho, sizeof(trecho)));
+    const size_t tamanho = protocolo_comandos_montar_quadro(
+        quadro, sizeof(quadro), TIPO_QUADRO_COMANDO_RESPOSTA, NO_COMANDO_MESTRE,
+        NO_COMANDO_EQUIPE, COMANDO_LER_ARQUIVO_SD_RAPIDO, 1, RESPOSTA_COMANDO_OK,
+        &trecho, sizeof(trecho));
+    TEST_ASSERT_EQUAL_UINT32(sizeof(quadro), tamanho);
+    TEST_ASSERT_TRUE(protocolo_comandos_validar_quadro(quadro, tamanho));
+
+    static parser_enlace_uart_t parser;
+    std::memset(&parser, 0, sizeof(parser));
+    protocolo_enlace_uart_inicializar(&parser, TELEMETRIA_INICIO_2, TAMANHO_PACOTE_TELEMETRIA);
+    resultado_parser_enlace_uart_t evento = ENLACE_UART_AGUARDANDO;
+    for (size_t i = 0; i < tamanho; ++i)
+        evento = protocolo_enlace_uart_processar_byte(&parser, quadro[i]);
+    TEST_ASSERT_EQUAL(ENLACE_UART_COMANDO_COMPLETO, evento);
+}
+
 extern "C" void app_main() {
     UNITY_BEGIN();
     RUN_TEST(testar_pacote_valido_e_tamanho);
     RUN_TEST(testar_crc_detecta_corrupcao);
+    RUN_TEST(testar_potencia_fracionaria);
     RUN_TEST(testar_limites_de_conteudo);
     RUN_TEST(testar_confirmacao_e_corrupcao);
     RUN_TEST(testar_classificacao_de_sequencia);
     RUN_TEST(testar_fluxo_incompleto_e_recuperacao);
     RUN_TEST(testar_recuperacao_apos_perda_de_byte);
     RUN_TEST(testar_quadro_ota_maximo_e_crc32);
+    RUN_TEST(testar_resposta_rapida_de_arquivo);
     UNITY_END();
 }

@@ -6,3 +6,19 @@ else()
     set(PROJECT_VER "0.1.0")
 endif()
 project(esp32c3_visitantes)
+# Impede que uma instalação incompleta use bibliotecas de outro processador.
+foreach(arquivo IN ITEMS libc.a libm.a)
+    execute_process(
+        COMMAND "${CMAKE_CXX_COMPILER}" -march=rv32imc_zicsr_zifencei -mabi=ilp32
+                -fno-rtti "-print-file-name=${arquivo}"
+        OUTPUT_VARIABLE biblioteca
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    set(tamanho 0)
+    if(EXISTS "${biblioteca}" AND biblioteca MATCHES "rv32imc_zicsr_zifencei/ilp32/")
+        file(SIZE "${biblioteca}" tamanho)
+    endif()
+    if(tamanho EQUAL 0)
+        message(FATAL_ERROR "Biblioteca ${arquivo} do ESP32-C3 ausente ou vazia. Reinstale o toolchain RISC-V do projeto.")
+    endif()
+endforeach()

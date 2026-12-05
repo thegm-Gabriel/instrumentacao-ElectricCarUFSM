@@ -17,6 +17,7 @@ struct EstadoTelaSsd1306 {
 };
 
 esp_err_t tela_ssd1306_iniciar();
+esp_err_t tela_ssd1306_definir_ligada(bool ligada);
 // Copia e desenha imediatamente até oito linhas ASCII de 21 caracteres.
 esp_err_t tela_ssd1306_exibir_linhas(const char* const* linhas,
                                      std::size_t quantidade_linhas);

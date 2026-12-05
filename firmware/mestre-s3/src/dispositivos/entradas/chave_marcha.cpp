@@ -1,8 +1,9 @@
 #include "dispositivos/entradas/chave_marcha.h"
 
 #include "driver/gpio.h"
-#include "nucleo/configuracao/placa.h"
 #include "controle_remoto.h"
+#include "nucleo/configuracao/placa.h"
+#include "nucleo/configuracao/tracao.h"
 
 esp_err_t chave_marcha_iniciar() {
     if (!configuracao::HABILITAR_LEITURA_CHAVE_MARCHA) return ESP_OK;

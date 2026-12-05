@@ -1,21 +1,29 @@
 // Implementa filas, eventos, transmissão e recuperação das UARTs.
+#include "nucleo/configuracao/placa.h"
 #include "nucleo/configuracao/tarefas.h"
+#include "nucleo/memoria.h"
 #include "gerenciadores/uart.h"
 
+#include <atomic>
 #include <cstring>
 
+#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "nucleo/configuracao/placa.h"
 #include "nucleo/configuracao/comunicacao.h"
 
 namespace {
 constexpr char ETIQUETA[] = "gerenciador_uart";
 constexpr int64_t INTERVALO_LOG_EVENTO_MS = 3000;
+
+struct MensagemTx {
+    size_t tamanho = 0;
+    uint8_t dados[configuracao::TAMANHO_MAXIMO_MENSAGEM_UART_ASSINCRONA]{};
+};
 
 struct CanalUart {
     DestinoUart destino;
@@ -32,11 +40,9 @@ struct CanalUart {
     int64_t ultimo_log_evento_ms;
     uint32_t logs_eventos_suprimidos;
     EstatisticasUart estatisticas;
-};
-
-struct MensagemTx {
-    size_t tamanho;
-    uint8_t dados[configuracao::TAMANHO_MAXIMO_MENSAGEM_UART_ASSINCRONA];
+    MensagemTx ultima_telemetria{};
+    std::atomic_bool fifo_perdeu_bytes{false};
+    bool reiniciar_parser = false;  // Protegido por mutex_rx.
 };
 
 CanalUart canais[] = {
@@ -57,15 +63,19 @@ CanalUart* encontrar_canal(DestinoUart destino) {
     return nullptr;
 }
 
-void registrar_erro(CanalUart& canal, esp_err_t erro, bool transmissao) {
+void registrar_erro_tx(CanalUart& canal, esp_err_t erro) {
     portENTER_CRITICAL(&trava_estatisticas);
-    if (transmissao) {
-        canal.estatisticas.erros_envio++;
-        canal.estatisticas.ultimo_erro_envio = erro;
-    } else {
-        canal.estatisticas.erros_recepcao++;
-        canal.estatisticas.ultimo_erro_recepcao = erro;
-    }
+    canal.estatisticas.erros_envio++;
+    canal.estatisticas.ultimo_erro_envio = erro;
+    portEXIT_CRITICAL(&trava_estatisticas);
+}
+
+void registrar_erro_rx(CanalUart& canal, esp_err_t erro, bool timeout_mutex = false) {
+    portENTER_CRITICAL(&trava_estatisticas);
+    canal.estatisticas.erros_recepcao++;
+    canal.estatisticas.ultimo_erro_recepcao = erro;
+    if (timeout_mutex) canal.estatisticas.timeouts_mutex_rx++;
+    else canal.estatisticas.erros_driver_rx++;
     portEXIT_CRITICAL(&trava_estatisticas);
 }
 
@@ -85,8 +95,10 @@ esp_err_t liberar_canal(CanalUart& canal) {
         if (erro != ESP_OK && erro != ESP_ERR_INVALID_STATE) resultado = erro;
     }
     canal.fila_eventos = nullptr;  // Pertencia ao driver UART.
+    canal.fifo_perdeu_bytes = false;
+    canal.reiniciar_parser = false;
     if (canal.fila_tx != nullptr) {
-        vQueueDelete(canal.fila_tx);
+        memoria::excluir_fila_dados(canal.fila_tx);
         canal.fila_tx = nullptr;
     }
     if (canal.mutex_rx != nullptr) {
@@ -100,6 +112,7 @@ esp_err_t liberar_canal(CanalUart& canal) {
     portENTER_CRITICAL(&trava_estatisticas);
     canal.estatisticas.inicializado = false;
     canal.estatisticas.ocupacao_fila_tx = 0;
+    canal.ultima_telemetria.tamanho = 0;
     if (resultado != ESP_OK) canal.estatisticas.ultimo_erro_envio = resultado;
     portEXIT_CRITICAL(&trava_estatisticas);
     return resultado;
@@ -116,10 +129,16 @@ void tarefa_eventos_uart(void* argumento) {
         portENTER_CRITICAL(&trava_estatisticas);
         switch (evento.type) {
             case UART_FIFO_OVF: canal.estatisticas.estouros_fifo++; break;
-            case UART_BUFFER_FULL: canal.estatisticas.buffers_cheios++; break;
+            case UART_BUFFER_FULL:
+                canal.estatisticas.buffers_cheios++;
+                evento_erro = false;
+                break;
             case UART_FRAME_ERR: canal.estatisticas.erros_quadro++; break;
             case UART_PARITY_ERR: canal.estatisticas.erros_paridade++; break;
-            case UART_BREAK: canal.estatisticas.sinais_break++; break;
+            case UART_BREAK:
+                canal.estatisticas.sinais_break++;
+                evento_erro = false;
+                break;
             default: evento_erro = false; break;
         }
         if (evento_erro) {
@@ -128,17 +147,9 @@ void tarefa_eventos_uart(void* argumento) {
         }
         portEXIT_CRITICAL(&trava_estatisticas);
 
-        esp_err_t erro_limpeza = ESP_OK;
-        if (evento.type == UART_FIFO_OVF || evento.type == UART_BUFFER_FULL) {
-            if (xSemaphoreTake(canal.mutex_rx, pdMS_TO_TICKS(100)) == pdTRUE) {
-                erro_limpeza = uart_flush_input(canal.porta);
-                xQueueReset(canal.fila_eventos);
-                xSemaphoreGive(canal.mutex_rx);
-            } else {
-                erro_limpeza = ESP_ERR_TIMEOUT;
-            }
-            if (erro_limpeza != ESP_OK) registrar_erro(canal, erro_limpeza, false);
-        }
+        // O driver mantém os bytes da fila cheia e os devolve quando o leitor
+        // abre espaço. Só o transbordamento do FIFO indica perda de bytes.
+        if (evento.type == UART_FIFO_OVF) canal.fifo_perdeu_bytes = true;
 
         const int64_t agora_ms = esp_timer_get_time() / 1000;
         if (canal.ultimo_log_evento_ms != 0 &&
@@ -149,11 +160,12 @@ void tarefa_eventos_uart(void* argumento) {
         const uint32_t suprimidos = canal.logs_eventos_suprimidos;
         canal.logs_eventos_suprimidos = 0;
         canal.ultimo_log_evento_ms = agora_ms;
-        if (evento.type == UART_FIFO_OVF || evento.type == UART_BUFFER_FULL) {
-            ESP_LOGE(ETIQUETA,
-                     "%s: buffer de recepção saturado; limpeza=%s; eventos suprimidos=%lu",
-                     canal.nome, esp_err_to_name(erro_limpeza),
-                     static_cast<unsigned long>(suprimidos));
+        if (evento.type == UART_FIFO_OVF) {
+            ESP_LOGW(ETIQUETA, "%s: perda de bytes no FIFO; eventos suprimidos=%lu",
+                     canal.nome, static_cast<unsigned long>(suprimidos));
+        } else if (evento.type == UART_BUFFER_FULL) {
+            ESP_LOGW(ETIQUETA, "%s: fila RX chegou à capacidade; eventos suprimidos=%lu",
+                     canal.nome, static_cast<unsigned long>(suprimidos));
         } else if (evento.type == UART_FRAME_ERR) {
             ESP_LOGE(ETIQUETA,
                      "%s: erro de quadro; verifique baud rate e sinal; eventos suprimidos=%lu",
@@ -171,14 +183,25 @@ void tarefa_eventos_uart(void* argumento) {
     }
 }
 
+bool resincronizar_recepcao(CanalUart& canal) {
+    const bool fifo_perdeu_bytes = canal.fifo_perdeu_bytes.exchange(false);
+    if (fifo_perdeu_bytes) {
+        const esp_err_t erro = uart_flush_input(canal.porta);
+        if (erro != ESP_OK) registrar_erro_rx(canal, erro);
+    }
+    const bool reiniciar = canal.reiniciar_parser || fifo_perdeu_bytes;
+    canal.reiniciar_parser = false;
+    return reiniciar;
+}
+
 esp_err_t transmitir_canal(CanalUart& canal, const void* dados, size_t tamanho,
                            TickType_t tempo_limite) {
     if (!canal.estatisticas.inicializado) {
-        registrar_erro(canal, ESP_ERR_INVALID_STATE, true);
+        registrar_erro_tx(canal, ESP_ERR_INVALID_STATE);
         return ESP_ERR_INVALID_STATE;
     }
     if (xSemaphoreTake(canal.mutex_tx, tempo_limite) != pdTRUE) {
-        registrar_erro(canal, ESP_ERR_TIMEOUT, true);
+        registrar_erro_tx(canal, ESP_ERR_TIMEOUT);
         return ESP_ERR_TIMEOUT;
     }
     const int escritos = uart_write_bytes(canal.porta, dados, tamanho);
@@ -209,11 +232,20 @@ void tarefa_transmissao_uart(void* argumento) {
     auto& canal = *static_cast<CanalUart*>(argumento);
     MensagemTx mensagem{};
     while (true) {
-        if (xQueueReceive(canal.fila_tx, &mensagem, portMAX_DELAY) != pdTRUE) continue;
+        const bool comando = xQueueReceive(canal.fila_tx, &mensagem, 0) == pdTRUE;
+        portENTER_CRITICAL(&trava_estatisticas);
+        if (!comando) {
+            mensagem = canal.ultima_telemetria;
+            canal.ultima_telemetria.tamanho = 0;
+        }
+        portEXIT_CRITICAL(&trava_estatisticas);
+        if (mensagem.tamanho == 0) {
+            (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;
+        }
         (void)transmitir_canal(canal, mensagem.dados, mensagem.tamanho,
                               pdMS_TO_TICKS(250));
-        const uint16_t ocupacao =
-            static_cast<uint16_t>(uxQueueMessagesWaiting(canal.fila_tx));
+        const auto ocupacao = static_cast<uint16_t>(uxQueueMessagesWaiting(canal.fila_tx));
         portENTER_CRITICAL(&trava_estatisticas);
         canal.estatisticas.ocupacao_fila_tx = ocupacao;
         portEXIT_CRITICAL(&trava_estatisticas);
@@ -225,12 +257,12 @@ esp_err_t configurar_canal(CanalUart& canal) {
     if (canal.mutex_rx == nullptr) canal.mutex_rx = xSemaphoreCreateMutex();
     if (canal.mutex_tx == nullptr) canal.mutex_tx = xSemaphoreCreateMutex();
     if (canal.fila_tx == nullptr) {
-        canal.fila_tx = xQueueCreate(configuracao::CAPACIDADE_FILA_UART_TX,
+        canal.fila_tx = memoria::criar_fila_dados(configuracao::CAPACIDADE_FILA_UART_TX,
                                      sizeof(MensagemTx));
     }
     if (canal.mutex_rx == nullptr || canal.mutex_tx == nullptr || canal.fila_tx == nullptr) {
         ESP_LOGE(ETIQUETA, "%s: memoria insuficiente para recursos UART", canal.nome);
-        registrar_erro(canal, ESP_ERR_NO_MEM, true);
+        registrar_erro_tx(canal, ESP_ERR_NO_MEM);
         liberar_canal(canal);
         return ESP_ERR_NO_MEM;
     }
@@ -251,6 +283,7 @@ esp_err_t configurar_canal(CanalUart& canal) {
         erro = uart_set_pin(canal.porta, canal.pino_tx, canal.pino_rx,
                             UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     }
+    if (erro == ESP_OK) erro = gpio_pullup_en(canal.pino_rx);
     if (erro == ESP_OK &&
         configuracao::criar_tarefa(tarefa_eventos_uart, canal.nome, &canal, &canal.tarefa_eventos) != pdPASS) {
         erro = ESP_ERR_NO_MEM;
@@ -275,7 +308,7 @@ esp_err_t configurar_canal(CanalUart& canal) {
         }
         uart_driver_delete(canal.porta);
         canal.fila_eventos = nullptr;
-        registrar_erro(canal, erro, true);
+        registrar_erro_tx(canal, erro);
         return erro;
     }
 
@@ -292,7 +325,7 @@ esp_err_t enviar_canal(CanalUart& canal, const void* dados, size_t tamanho,
                        TickType_t tempo_limite) {
     if (!canal.estatisticas.inicializado) {
         ESP_LOGE(ETIQUETA, "%s: envio antes da inicializacao", canal.nome);
-        registrar_erro(canal, ESP_ERR_INVALID_STATE, true);
+        registrar_erro_tx(canal, ESP_ERR_INVALID_STATE);
         return ESP_ERR_INVALID_STATE;
     }
     MensagemTx mensagem{};
@@ -314,6 +347,7 @@ esp_err_t enviar_canal(CanalUart& canal, const void* dados, size_t tamanho,
         canal.estatisticas.ultimo_erro_envio = ESP_ERR_TIMEOUT;
     }
     portEXIT_CRITICAL(&trava_estatisticas);
+    if (enviado == pdTRUE) xTaskNotifyGive(canal.tarefa_tx);
     if (enviado != pdTRUE) {
         ESP_LOGE(ETIQUETA, "%s: fila TX cheia; mensagem de %u bytes descartada",
                  canal.nome, static_cast<unsigned>(tamanho));
@@ -364,6 +398,26 @@ esp_err_t gerenciador_uart_enfileirar(DestinoUart destino, const void* dados,
     return enviar_canal(*canal, dados, tamanho, tempo_limite);
 }
 
+esp_err_t gerenciador_uart_publicar_telemetria(DestinoUart destino,
+                                               const void* dados, size_t tamanho) {
+    auto* canal = encontrar_canal(destino);
+    if (canal == nullptr || dados == nullptr || tamanho == 0 ||
+        tamanho > sizeof(canal->ultima_telemetria.dados)) return ESP_ERR_INVALID_ARG;
+
+    portENTER_CRITICAL(&trava_estatisticas);
+    if (!canal->estatisticas.inicializado) {
+        portEXIT_CRITICAL(&trava_estatisticas);
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (canal->ultima_telemetria.tamanho != 0) canal->estatisticas.telemetrias_substituidas++;
+    std::memcpy(canal->ultima_telemetria.dados, dados, tamanho);
+    canal->ultima_telemetria.tamanho = tamanho;
+    canal->estatisticas.mensagens_enfileiradas++;
+    portEXIT_CRITICAL(&trava_estatisticas);
+    xTaskNotifyGive(canal->tarefa_tx);
+    return ESP_OK;
+}
+
 esp_err_t gerenciador_uart_enviar(DestinoUart destino, const void* dados,
                                   size_t tamanho, TickType_t tempo_limite) {
     if (dados == nullptr || tamanho == 0 ||
@@ -392,11 +446,15 @@ int gerenciador_uart_receber(DestinoUart origem, void* buffer, size_t capacidade
     }
     if (!canal->estatisticas.inicializado) {
         ESP_LOGE(ETIQUETA, "%s: recepcao antes da inicializacao", canal->nome);
-        registrar_erro(*canal, ESP_ERR_INVALID_STATE, false);
+        registrar_erro_rx(*canal, ESP_ERR_INVALID_STATE);
         return -1;
     }
     if (xSemaphoreTake(canal->mutex_rx, tempo_limite) != pdTRUE) {
-        registrar_erro(*canal, ESP_ERR_TIMEOUT, false);
+        registrar_erro_rx(*canal, ESP_ERR_TIMEOUT, true);
+        return -1;
+    }
+    if (resincronizar_recepcao(*canal)) {
+        xSemaphoreGive(canal->mutex_rx);
         return -1;
     }
     int recebidos = uart_read_bytes(canal->porta, buffer, 1, tempo_limite);
@@ -404,23 +462,24 @@ int gerenciador_uart_receber(DestinoUart origem, void* buffer, size_t capacidade
         // Processe também o final de um quadro curto sem esperar completar o lote.
         const int disponiveis = uart_read_bytes(
             canal->porta, static_cast<uint8_t*>(buffer) + 1, capacidade - 1, 0);
-        if (disponiveis > 0) recebidos += disponiveis;
+        recebidos = disponiveis < 0 ? disponiveis : recebidos + disponiveis;
+    }
+    if (resincronizar_recepcao(*canal)) {
+        xSemaphoreGive(canal->mutex_rx);
+        return -1;
     }
     xSemaphoreGive(canal->mutex_rx);
 
-    portENTER_CRITICAL(&trava_estatisticas);
-    if (recebidos >= 0) {
-        if (recebidos > 0) {
-            canal->estatisticas.recepcoes_ok++;
-            canal->estatisticas.ultimo_erro_recepcao = ESP_OK;
-        }
+    if (recebidos > 0) {
+        portENTER_CRITICAL(&trava_estatisticas);
+        canal->estatisticas.recepcoes_ok++;
+        canal->estatisticas.ultimo_erro_recepcao = ESP_OK;
         canal->estatisticas.bytes_recebidos += recebidos;
-    } else {
-        canal->estatisticas.erros_recepcao++;
-        canal->estatisticas.ultimo_erro_recepcao = ESP_FAIL;
+        portEXIT_CRITICAL(&trava_estatisticas);
+    } else if (recebidos < 0) {
+        registrar_erro_rx(*canal, ESP_FAIL);
+        ESP_LOGE(ETIQUETA, "%s: leitura falhou", canal->nome);
     }
-    portEXIT_CRITICAL(&trava_estatisticas);
-    if (recebidos < 0) ESP_LOGE(ETIQUETA, "%s: leitura falhou", canal->nome);
     return recebidos;
 }
 
@@ -434,28 +493,23 @@ esp_err_t gerenciador_uart_recuperar(DestinoUart destino) {
     }
     ESP_LOGW(ETIQUETA, "%s: iniciando recuperação localizada do canal", canal->nome);
     if (xSemaphoreTake(canal->mutex_rx, pdMS_TO_TICKS(250)) != pdTRUE) {
-        registrar_erro(*canal, ESP_ERR_TIMEOUT, false);
+        registrar_erro_rx(*canal, ESP_ERR_TIMEOUT, true);
         return ESP_ERR_TIMEOUT;
     }
     if (xSemaphoreTake(canal->mutex_tx, pdMS_TO_TICKS(250)) != pdTRUE) {
         xSemaphoreGive(canal->mutex_rx);
-        registrar_erro(*canal, ESP_ERR_TIMEOUT, true);
+        registrar_erro_tx(*canal, ESP_ERR_TIMEOUT);
         return ESP_ERR_TIMEOUT;
     }
+    canal->reiniciar_parser = true;
     esp_err_t erro = uart_flush_input(canal->porta);
     if (erro == ESP_OK) erro = uart_set_baudrate(canal->porta, configuracao::VELOCIDADE_UART);
     if (erro == ESP_OK) {
         erro = uart_set_pin(canal->porta, canal->pino_tx, canal->pino_rx,
                             UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     }
-    if (canal->fila_eventos != nullptr) xQueueReset(canal->fila_eventos);
-    const uint32_t mensagens_descartadas = canal->fila_tx == nullptr
-                                               ? 0
-                                               : uxQueueMessagesWaiting(canal->fila_tx);
-    if (canal->fila_tx != nullptr) xQueueReset(canal->fila_tx);
+    if (erro == ESP_OK) erro = gpio_pullup_en(canal->pino_rx);
     portENTER_CRITICAL(&trava_estatisticas);
-    canal->estatisticas.ocupacao_fila_tx = 0;
-    canal->estatisticas.mensagens_descartadas += mensagens_descartadas;
     canal->estatisticas.recuperacoes++;
     if (erro == ESP_OK) {
         canal->estatisticas.ultimo_erro_envio = ESP_OK;
@@ -465,7 +519,7 @@ esp_err_t gerenciador_uart_recuperar(DestinoUart destino) {
     xSemaphoreGive(canal->mutex_tx);
     xSemaphoreGive(canal->mutex_rx);
     if (erro == ESP_OK) ESP_LOGI(ETIQUETA, "%s: recuperação concluída", canal->nome);
-    else registrar_erro(*canal, erro, false);
+    else registrar_erro_rx(*canal, erro);
     return erro;
 }
 

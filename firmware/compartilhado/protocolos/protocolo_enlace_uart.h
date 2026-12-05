@@ -34,10 +34,10 @@ typedef struct {
 } parser_enlace_uart_t;
 
 #ifdef __cplusplus
-static_assert(COMANDO_TAMANHO_MAXIMO_QUADRO <= OTA_SATELITE_TAMANHO_MAXIMO_QUADRO,
+static_assert(COMANDO_TAMANHO_MAXIMO_QUADRO_ARQUIVO <= OTA_SATELITE_TAMANHO_MAXIMO_QUADRO,
               "O buffer do enlace precisa comportar comandos");
 #else
-_Static_assert(COMANDO_TAMANHO_MAXIMO_QUADRO <= OTA_SATELITE_TAMANHO_MAXIMO_QUADRO,
+_Static_assert(COMANDO_TAMANHO_MAXIMO_QUADRO_ARQUIVO <= OTA_SATELITE_TAMANHO_MAXIMO_QUADRO,
                "O buffer do enlace precisa comportar comandos");
 #endif
 
@@ -143,7 +143,8 @@ static inline void protocolo_enlace_uart_reaproveitar_ultimo_quadro(
                  cabecalho.tipo == TIPO_QUADRO_COMANDO_RESPOSTA) &&
                 protocolo_comandos_no_valido(cabecalho.origem) &&
                 protocolo_comandos_no_valido(cabecalho.destino) &&
-                cabecalho.tamanho_carga <= COMANDO_TAMANHO_MAXIMO_CARGA) {
+                cabecalho.tamanho_carga <= protocolo_comandos_limite_carga(
+                    cabecalho.tipo, cabecalho.origem, cabecalho.destino, cabecalho.comando)) {
                 parser->tamanho_esperado =
                     protocolo_comandos_tamanho_quadro(cabecalho.tamanho_carga);
             } else {
@@ -223,7 +224,8 @@ static inline resultado_parser_enlace_uart_t protocolo_enlace_uart_processar_byt
              cabecalho.tipo != TIPO_QUADRO_COMANDO_RESPOSTA) ||
             !protocolo_comandos_no_valido(cabecalho.origem) ||
             !protocolo_comandos_no_valido(cabecalho.destino) ||
-            cabecalho.tamanho_carga > COMANDO_TAMANHO_MAXIMO_CARGA) {
+            cabecalho.tamanho_carga > protocolo_comandos_limite_carga(
+                cabecalho.tipo, cabecalho.origem, cabecalho.destino, cabecalho.comando)) {
             parser->ultimo_tamanho = parser->quantidade;
             protocolo_enlace_uart_reaproveitar_ultimo_quadro(parser);
             return ENLACE_UART_QUADRO_INVALIDO;

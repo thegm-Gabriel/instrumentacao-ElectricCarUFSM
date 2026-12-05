@@ -63,7 +63,19 @@ struct DadosTelemetriaVeiculo {
     float distancias_cm[8] = {};
     float potencia_w = 0.0f;
     float autonomia_km = 0.0f;
+    bool autonomia_valida = false;
+    float consumo_medio_wh_km = 0.0f;
+    bool consumo_medio_valido = false;
     float percurso_km = 0.0f;
     float odometro_km = 0.0f;
     bool simulado = false;
+
+    // Relógio monotônico do Mestre. Zero indica ausência de leitura.
+    int64_t instante_amostra_us = 0;
+    int64_t instante_pedal_us = 0;
+    int64_t instante_eletrica_us = 0;
+    int64_t instante_mpu_us = 0;
+    int64_t instante_velocidade_us = 0;
+    int64_t instante_soc_us = 0;
+    bool velocidade_valida = false;
 };

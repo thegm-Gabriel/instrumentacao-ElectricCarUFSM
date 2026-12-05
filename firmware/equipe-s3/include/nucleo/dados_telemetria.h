@@ -31,7 +31,7 @@ typedef struct {
     int32_t longitude_micrograus;
     uint16_t rumo_decimos_grau;
     uint16_t distancias_cm[8];
-    int16_t potencia_w;
+    float potencia_w;
     uint16_t autonomia_decimos_km;
     uint32_t percurso_metros;
     uint32_t odometro_metros;

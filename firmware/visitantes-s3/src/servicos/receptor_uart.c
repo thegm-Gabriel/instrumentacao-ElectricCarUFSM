@@ -110,13 +110,13 @@ static void enviar_confirmacao(const pacote_telemetria_t *pacote)
         CAPACIDADE_SATELITE_METRICAS_LINK | CAPACIDADE_SATELITE_OTA_UART |
         CAPACIDADE_SATELITE_OTA_BLOCO_4096 | CAPACIDADE_SATELITE_COMANDOS |
         CAPACIDADE_SATELITE_OTA_ESTADO_BOOT | CAPACIDADE_SATELITE_TELEMETRIA_SOC |
-        (servico_ota_satelite_firmware_em_observacao() ? ESTADO_SATELITE_OTA_EM_OBSERVACAO : 0u);
+        CAPACIDADE_SATELITE_POTENCIA_FRACIONARIA |
+        servico_ota_satelite_estado_boot();
     const confirmacao_telemetria_t confirmacao =
         protocolo_telemetria_montar_confirmacao(
             pacote, SATELITE_TELEMETRIA_VISITANTES, capacidades,
             esp_app_get_description()->version);
-    const int escritos = gerenciador_uart_escrever(&confirmacao, sizeof(confirmacao));
-    if (escritos != (int)sizeof(confirmacao)) {
+    if (gerenciador_uart_enviar(&confirmacao, sizeof(confirmacao)) != ESP_OK) {
         ESP_LOGW(TAG, "Nao foi possivel confirmar o pacote %u", (unsigned)pacote->sequencia);
     }
 }
@@ -150,7 +150,6 @@ static resultado_validacao_t validar_e_salvar_pacote(
         if (pacote->tempo_mestre_ms < dados_compartilhados.tempo_mestre_ms) {
             dados_compartilhados.reinicios_mestre++;
             reinicio = true;
-            ESP_LOGW(TAG, "Reinicio do mestre detectado; sequencia resincronizada");
         } else {
             uint16_t perdidos = 0;
             const resultado_sequencia_telemetria_t sequencia =
@@ -194,7 +193,7 @@ static resultado_validacao_t validar_e_salvar_pacote(
     dados_compartilhados.tensao_pacote_mv = pacote->tensao_pacote_mv;
     dados_compartilhados.corrente_centesimos_a = pacote->corrente_centesimos_a;
     dados_compartilhados.carga_decimos_percentual = pacote->carga_decimos_percentual;
-    dados_compartilhados.estado_ina = pacote->estado_ina;
+    dados_compartilhados.estado_ina = pacote->estado_ina & TELEMETRIA_ESTADO_INA_MASCARA;
     memcpy(dados_compartilhados.tensoes_celulas_mv, pacote->tensoes_celulas_mv,
            sizeof(dados_compartilhados.tensoes_celulas_mv));
     dados_compartilhados.latitude_micrograus = pacote->latitude_micrograus;
@@ -202,7 +201,7 @@ static resultado_validacao_t validar_e_salvar_pacote(
     dados_compartilhados.rumo_decimos_grau = pacote->rumo_decimos_grau;
     memcpy(dados_compartilhados.distancias_cm, pacote->distancias_cm,
            sizeof(dados_compartilhados.distancias_cm));
-    dados_compartilhados.potencia_w = pacote->potencia_w;
+    dados_compartilhados.potencia_w = protocolo_telemetria_potencia_w(pacote);
     dados_compartilhados.autonomia_decimos_km = pacote->autonomia_decimos_km;
     dados_compartilhados.percurso_metros = pacote->percurso_metros;
     dados_compartilhados.odometro_metros = pacote->odometro_metros;
@@ -232,6 +231,7 @@ static resultado_validacao_t validar_e_salvar_pacote(
     dados_compartilhados.ultimo_recebimento_ms = agora_ms;
     xSemaphoreGive(mutex_dados);
     enviar_confirmacao(pacote);
+    if (reinicio) ESP_LOGW(TAG, "Reinicio do mestre detectado; sequencia resincronizada");
     return PACOTE_CORRETO;
 }
 
@@ -284,7 +284,7 @@ static void registrar_pacote_invalido(const uint8_t *buffer,
     }
 }
 
-static void processar_quadro_telemetria(const uint8_t *quadro)
+static bool processar_quadro_telemetria(const uint8_t *quadro)
 {
     pacote_telemetria_t pacote;
     memcpy(&pacote, quadro, sizeof(pacote));
@@ -296,6 +296,7 @@ static void processar_quadro_telemetria(const uint8_t *quadro)
     } else {
         registrar_pacote_invalido(quadro, resultado, crc_calculado);
     }
+    return resultado != PACOTE_CABECALHO_INVALIDO && resultado != PACOTE_CRC_INVALIDO;
 }
 
 static void tarefa_recepcao_uart(void *argumento)
@@ -309,14 +310,19 @@ static void tarefa_recepcao_uart(void *argumento)
         const int recebidos = gerenciador_uart_receber(
             lote, sizeof(lote), pdMS_TO_TICKS(100));
         if (recebidos <= 0) {
+            // O prazo de leitura excede a transmissão de um bloco OTA inteiro.
+            // Um quadro parcial não pode consumir a próxima transmissão.
+            protocolo_enlace_uart_reiniciar(&parser);
             servico_ota_satelite_verificar_timeout();
+            if (recebidos < 0) vTaskDelay(1);
             continue;
         }
         for (int indice = 0; indice < recebidos; ++indice) {
             const resultado_parser_enlace_uart_t resultado =
                 protocolo_enlace_uart_processar_byte(&parser, lote[indice]);
             if (resultado == ENLACE_UART_TELEMETRIA_COMPLETA) {
-                processar_quadro_telemetria(parser.quadro);
+                if (!processar_quadro_telemetria(parser.quadro))
+                    protocolo_enlace_uart_reaproveitar_ultimo_quadro(&parser);
             } else if (resultado == ENLACE_UART_OTA_COMPLETA) {
                 const esp_err_t erro = servico_ota_satelite_processar_quadro(
                     parser.quadro, parser.ultimo_tamanho);
@@ -332,7 +338,7 @@ static void tarefa_recepcao_uart(void *argumento)
     }
 }
 
-esp_err_t receptor_uart_iniciar(void)
+esp_err_t receptor_uart_iniciar(bool ota_em_observacao)
 {
     mutex_dados = xSemaphoreCreateMutex();
     if (mutex_dados == NULL) return ESP_ERR_NO_MEM;
@@ -341,6 +347,7 @@ esp_err_t receptor_uart_iniciar(void)
         .nome_satelite = "visitantes",
         .enviar = gerenciador_uart_enviar,
         .tempo_limite_sem_dados_ms = OTA_SATELITE_INATIVIDADE_MS,
+        .iniciar_em_observacao = ota_em_observacao,
     };
     ESP_RETURN_ON_ERROR(servico_ota_satelite_iniciar(&configuracao_ota), TAG,
                         "servico OTA do satelite");

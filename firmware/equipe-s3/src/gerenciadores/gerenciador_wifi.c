@@ -1,4 +1,4 @@
-// Cria o SoftAP da equipe com a configuração padrão de rede do ESP-IDF.
+// Mantém o ponto de acesso da Equipe, as sessões e o DNS do portal local.
 #include "gerenciadores/gerenciador_wifi.h"
 
 #include <stdbool.h>
@@ -14,6 +14,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
@@ -26,7 +27,8 @@ static struct {
     int64_t entrada_us;
     bool expirando;
 } sessoes[WIFI_AP_CLIENTES_CAPACIDADE];
-static uint16_t limite_sessao_minutos = 15;
+static uint16_t limite_sessao_minutos;
+static esp_ip4_addr_t ip_portal;
 static const perfil_radio_satelite_t perfil_padrao = {
     .canal = WIFI_CANAL, .largura_mhz = WIFI_LARGURA_CANAL_MHZ,
     .potencia_quartos_dbm = WIFI_POTENCIA_MAXIMA_DBM * 4,
@@ -245,7 +247,7 @@ static esp_err_t iniciar_monitoramento_clientes(void)
 {
     nvs_handle_t nvs_sessao;
     if (nvs_open("wifi_sessao", NVS_READONLY, &nvs_sessao) == ESP_OK) {
-        uint16_t salvo = 15;
+        uint16_t salvo;
         if (nvs_get_u16(nvs_sessao, "limite_min", &salvo) == ESP_OK && salvo <= 1440)
             limite_sessao_minutos = salvo;
         nvs_close(nvs_sessao);
@@ -307,38 +309,85 @@ static void ao_ip_cliente(void *argumento, esp_event_base_t base,
     ESP_LOGI(TAG, "DHCP entregou IP " IPSTR, IP2STR(&cliente->ip));
 }
 
-// Anuncia a entrada do painel ao sistema do cliente, mantendo o DHCP ativo
-// mesmo se a opção de portal não estiver disponível nesta versão do ESP-IDF.
-static esp_err_t anunciar_portal(esp_netif_t *interface_ap)
+static void responder_dns_portal(void *argumento)
 {
-    esp_err_t erro = esp_netif_dhcps_stop(interface_ap);
-    if (erro != ESP_OK && erro != ESP_ERR_ESP_NETIF_DHCP_ALREADY_STOPPED) {
-        ESP_LOGW(TAG, "Portal não anunciado; DHCP mantido: %s",
-                 esp_err_to_name(erro));
-        return ESP_OK;
+    const int soquete = (int)(intptr_t)argumento;
+    uint8_t resposta_ipv4[] = {
+        0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0,
+    };
+    memcpy(resposta_ipv4 + 12, &ip_portal.addr, sizeof(ip_portal.addr));
+    for (;;) {
+        uint8_t pacote[512];
+        struct sockaddr_in cliente;
+        socklen_t tamanho_cliente = sizeof(cliente);
+        const int recebido = recvfrom(soquete, pacote, sizeof(pacote), 0,
+                                      (struct sockaddr *)&cliente, &tamanho_cliente);
+        if (recebido < 0) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        // Consulta padrão com uma pergunta e nome sem compressão.
+        if (recebido < 17 || recebido >= (int)sizeof(pacote) ||
+            (pacote[2] & 0xF8u) != 0 || pacote[4] != 0 || pacote[5] != 1) continue;
+        int fim_nome = 12;
+        while (fim_nome < recebido && pacote[fim_nome] != 0) {
+            const uint8_t tamanho_rotulo = pacote[fim_nome];
+            if (tamanho_rotulo > 63) break;
+            fim_nome += 1 + tamanho_rotulo;
+        }
+        if (fim_nome >= 267 || fim_nome + 5 > recebido || pacote[fim_nome] != 0)
+            continue;
+        const uint8_t *tipo_classe = &pacote[fim_nome + 1];
+        const bool ipv4 = tipo_classe[0] == 0 && tipo_classe[1] == 1 &&
+                          tipo_classe[2] == 0 && tipo_classe[3] == 1;
+        size_t tamanho_resposta = fim_nome + 5;
+        pacote[2] = (uint8_t)(0x84u | (pacote[2] & 1u));
+        pacote[3] = 0;
+        memset(&pacote[6], 0, 6);
+        if (ipv4) {
+            pacote[7] = 1;
+            memcpy(&pacote[tamanho_resposta], resposta_ipv4, sizeof(resposta_ipv4));
+            tamanho_resposta += sizeof(resposta_ipv4);
+        }
+        (void)sendto(soquete, pacote, tamanho_resposta, 0,
+                     (struct sockaddr *)&cliente, tamanho_cliente);
     }
+}
 
-    uint8_t oferecer_dns = 0;
-    const esp_err_t erro_dns = esp_netif_dhcps_option(
-        interface_ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER,
-        &oferecer_dns, sizeof(oferecer_dns));
-    const esp_err_t erro_opcao = esp_netif_dhcps_option(
-        interface_ap, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI,
-        (void *)URL_IP_PORTAL_ENTRADA, strlen(URL_IP_PORTAL_ENTRADA));
-    erro = esp_netif_dhcps_start(interface_ap);
-    ESP_RETURN_ON_ERROR(erro, TAG, "reiniciar DHCP do SoftAP");
+void gerenciador_wifi_iniciar_portal(void)
+{
+    const int soquete = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (soquete >= 0) {
+        const struct sockaddr_in local = {
+            .sin_family = AF_INET, .sin_port = htons(53),
+            .sin_addr.s_addr = ip_portal.addr,
+        };
+        if (bind(soquete, (const struct sockaddr *)&local, sizeof(local)) == 0 &&
+            xTaskCreate(responder_dns_portal, "dns_equipe", 3072,
+                        (void *)(intptr_t)soquete, 4, NULL) == pdPASS) {
+            ESP_LOGI(TAG, "Portal automático disponível em " IPSTR, IP2STR(&ip_portal));
+            return;
+        }
+        close(soquete);
+    }
+    ESP_LOGW(TAG, "DNS do portal indisponível. Acesse %s", URL_IP_PORTAL_ENTRADA);
+}
 
-    if (erro_dns != ESP_OK) {
-        ESP_LOGW(TAG, "Não foi possível omitir DNS do DHCP: %s",
-                 esp_err_to_name(erro_dns));
+static void configurar_dns_do_dhcp(esp_netif_t *interface_ap)
+{
+    // O ESP-IDF inicia o DHCP na subida do AP. Aplique a opção antes do rádio.
+    esp_netif_dns_info_t dns = {
+        .ip.type = ESP_IPADDR_TYPE_V4, .ip.u_addr.ip4 = ip_portal,
+    };
+    esp_err_t erro = esp_netif_set_dns_info(interface_ap, ESP_NETIF_DNS_MAIN, &dns);
+    if (erro == ESP_OK) {
+        uint8_t oferecer_dns = 1;
+        erro = esp_netif_dhcps_option(interface_ap, ESP_NETIF_OP_SET,
+                                      ESP_NETIF_DOMAIN_NAME_SERVER,
+                                      &oferecer_dns, sizeof(oferecer_dns));
     }
-    if (erro_opcao == ESP_OK) {
-        ESP_LOGI(TAG, "Portal anunciado pelo DHCP: %s", URL_IP_PORTAL_ENTRADA);
-    } else {
-        ESP_LOGW(TAG, "Opção 114 indisponível; acesso por IP ativo: %s",
-                 esp_err_to_name(erro_opcao));
-    }
-    return ESP_OK;
+    if (erro != ESP_OK)
+        ESP_LOGW(TAG, "DNS do portal não configurado no DHCP: %s", esp_err_to_name(erro));
 }
 
 esp_err_t gerenciador_wifi_iniciar(void)
@@ -354,9 +403,17 @@ esp_err_t gerenciador_wifi_iniciar(void)
 
     esp_netif_t *interface_ap = esp_netif_create_default_wifi_ap();
     if (interface_ap == NULL) return ESP_FAIL;
+    esp_netif_ip_info_t ip;
+    ESP_RETURN_ON_ERROR(esp_netif_get_ip_info(interface_ap, &ip),
+                        TAG, "consultar IP do SoftAP");
+    ip_portal = ip.ip;
+    configurar_dns_do_dhcp(interface_ap);
 
     wifi_init_config_t inicializacao = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&inicializacao), TAG, "inicializar rádio");
+    // O perfil do projeto já é persistido em wifi_sessao. Use-o como fonte
+    // para configurar o AP a cada partida.
+    ESP_RETURN_ON_ERROR(esp_wifi_set_storage(WIFI_STORAGE_RAM), TAG, "configurar armazenamento Wi-Fi");
     ESP_RETURN_ON_ERROR(esp_event_handler_instance_register(
         WIFI_EVENT, ESP_EVENT_ANY_ID, ao_evento_wifi, NULL, NULL),
         TAG, "registrar eventos Wi-Fi");
@@ -387,11 +444,6 @@ esp_err_t gerenciador_wifi_iniciar(void)
         esp_wifi_set_max_tx_power((int8_t)perfil_partida.potencia_quartos_dbm) != ESP_OK)
         ESP_LOGW(TAG, "Não foi possível aplicar a potência solicitada");
     ESP_RETURN_ON_ERROR(iniciar_monitoramento_clientes(), TAG, "monitorar sessões Wi-Fi");
-    ESP_RETURN_ON_ERROR(anunciar_portal(interface_ap), TAG, "DHCP do SoftAP");
-
-    esp_netif_ip_info_t ip;
-    ESP_RETURN_ON_ERROR(esp_netif_get_ip_info(interface_ap, &ip),
-                        TAG, "consultar IP do SoftAP");
     ESP_LOGI(TAG, "Rede '%s' pronta em " IPSTR " (canal=%u, clientes=%u)",
              WIFI_SSID, IP2STR(&ip.ip), (unsigned)perfil_partida.canal,
              (unsigned)perfil_partida.maximo_clientes);

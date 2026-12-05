@@ -3,7 +3,10 @@
 [Índice da documentação](README.md)
 
 Os enlaces UART entre o Mestre ESP32-S3 e os satélites ESP32-C3 usam nível lógico de 3,3 V, formato 8N1 e
-1.000.000 baud. Ligue o GND dos três módulos em comum. A taxa dos enlaces
+500.000 baud. Ligue o GND dos três módulos em comum. Os GPIOs seguem o esquema
+KiCad principal. Como os footprints dos satélites foram desenhados para
+ESP32-S3 SuperMini, confira a posição de 5 V, GND, TX e RX no ESP32-C3 SuperMini
+Plus instalado antes de energizar. A taxa dos enlaces
 vem da configuração compartilhada. O console de diagnóstico do Mestre usa
 115200 baud. Consulte [`configuracao_enlace_uart.h`](../firmware/compartilhado/protocolos/configuracao_enlace_uart.h).
 
@@ -26,8 +29,8 @@ Consulte [`adc.cpp`](../firmware/mestre-s3/src/dispositivos/entradas/adc.cpp).
 
 | Sinal | Configuração do Mestre | Situação |
 |---|---|---|
-| MCP4725 SDA/SCL | GPIO 7 / GPIO 6, I²C em `0x60` | Parte em 0 V e atua quando a tração é habilitada. |
-| Chave física A/B | GPIO 16 / GPIO 15 | A baixo seleciona L, B baixo seleciona H, ambos altos selecionam M. Ambos baixos bloqueiam a saída. |
+| MCP4725 SDA/SCL | GPIO 16 / GPIO 15, I²C em `0x60` | Parte em 0 V e atua quando a tração é habilitada. |
+| Chave física A/B | GPIO 7 / GPIO 6 | A baixo seleciona L, B baixo seleciona H, ambos altos selecionam M. Ambos baixos bloqueiam a saída. |
 | Seletor de ré | GPIO 4 | Entrada ativa em nível baixo. |
 | Modos A/B, ré, relé de habilitação | GPIO 14 / 13 / 47 / 21 | Saídas ativas em nível alto. O relé usa o contato normalmente aberto. |
 
@@ -42,8 +45,8 @@ A pinagem do firmware segue os sinais do esquema do Mestre. Consulte a [PCB em K
 
 ## Monitor elétrico INA228 do mestre
 
-O INA228 compartilha o I²C0 a 400 kHz com MPU6050 e OLED: SDA no GPIO 7,
-SCL no GPIO 6, alimentação lógica compatível com 3,3 V e GND comum.
+O INA228 compartilha o I²C0 a 400 kHz com MPU6050, OLED e MCP4725: SDA no GPIO 16,
+SCL no GPIO 15, alimentação lógica compatível com 3,3 V e GND comum.
 O firmware usa o endereço `0x40`, obtido com **A0 e A1 em GND**. O shunt
 configurado é de **1 mΩ**, com corrente máxima esperada de **75 A**; confirme
 o valor real e a conexão Kelvin na placa montada. Os terminais `IN+` e `IN−`
@@ -103,7 +106,7 @@ movimento a partir das bordas. Ausência de pulsos nas duas entradas pode
 representar repouso ou interrupção dos sinais. Confira alimentação, canais
 A/B e detecção dessa falha em bancada. Diâmetros, relações de transmissão e
 intervalo de persistência ficam em
-[`veiculo.h`](../firmware/mestre-s3/include/nucleo/configuracao/veiculo.h).
+[`odometro.h`](../firmware/mestre-s3/include/nucleo/configuracao/odometro.h).
 
 ## Tela SSD1306 I²C do mestre
 
@@ -115,8 +118,8 @@ ao sinal `SCL` do barramento I²C.
 |---|---|
 | VCC | 3,3 V |
 | GND | GND |
-| SDA | GPIO 7, compartilhado com o MPU6050 |
-| SCK/SCL | GPIO 6, compartilhado com o MPU6050 |
+| SDA | GPIO 16, compartilhado com o MPU6050 |
+| SCK/SCL | GPIO 15, compartilhado com o MPU6050 |
 
 A SSD1306 e o MPU6050 ficam ligados em paralelo em SDA e SCL. Os endereços usados
 são distintos: a tela é detectada em `0x3C` ou `0x3D`, enquanto o MPU6050 usa
@@ -128,16 +131,16 @@ do ESP32-S3.
 
 | Sinal | ESP32-S3 mestre | ESP32-C3 Equipe |
 |---|---:|---:|
-| Mestre TX → equipe RX | GPIO 39 | GPIO 5 |
-| Mestre RX ← equipe TX | GPIO 40 | GPIO 6 |
+| Mestre TX → equipe RX | GPIO 40 | GPIO 20 |
+| Mestre RX ← equipe TX | GPIO 39 | GPIO 21 |
 | Referência elétrica | GND | GND |
 
 ## Mestre e módulo de visitantes
 
 | Sinal | ESP32-S3 mestre | ESP32-C3 Visitantes |
 |---|---:|---:|
-| Mestre TX → visitantes RX | GPIO 19 | GPIO 5 |
-| Mestre RX ← visitantes TX | GPIO 20 | GPIO 6 |
+| Mestre TX → visitantes RX | GPIO 19 | GPIO 6 |
+| Mestre RX ← visitantes TX | GPIO 20 | GPIO 5 |
 | Referência elétrica | GND | GND |
 
 Os dois fios de retorno são necessários no firmware atual: os satélites enviam
@@ -161,7 +164,7 @@ GPIOs 33 a 37 continuam reservados para a PSRAM Octal.
 Esses pinos são definidos em
 [`placa.h`](../firmware/mestre-s3/include/nucleo/configuracao/placa.h)
 e precisam ser conferidos com a placa e o módulo usados antes de fabricar o
-chicote. A velocidade padrão é 10 MHz, com tentativa a 400 kHz quando a
-montagem falha por comunicação. Se o log indicar falha em `f_mount` após
+chicote. O SPI começa a sondagem a 400 kHz e tenta operar com limite de 2 MHz após
+inicializar o cartão. A recuperação após falhas de E/S usa 400 kHz. Se o log indicar falha em `f_mount` após
 inicializar o cartão, verifique o volume FAT32. O comportamento dos arquivos e do envio está no
 [guia do histórico no Google](google.md).

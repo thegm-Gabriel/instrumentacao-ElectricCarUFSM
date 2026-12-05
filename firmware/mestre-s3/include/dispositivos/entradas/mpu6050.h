@@ -31,6 +31,7 @@ struct LeituraMpu6050 {
 struct EstadoMpu6050 {
     bool inicializado = false;
     bool configuracao_verificada = false;
+    uint8_t endereco = 0;
     uint8_t identificacao = 0;
     uint16_t frequencia_amostragem_hz = 0;
     uint8_t frequencia_filtro_acelerometro_hz = 0;

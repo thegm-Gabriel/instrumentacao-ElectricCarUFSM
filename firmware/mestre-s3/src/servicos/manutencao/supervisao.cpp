@@ -22,6 +22,7 @@ struct RegistroModulo {
     uint32_t instante_ultimo_pulso_ms = 0;
     TaskHandle_t tarefa_monitorada = nullptr;
     bool recuperacao_pendente = false;
+    uint32_t geracao = 0;
 };
 
 std::array<RegistroModulo, static_cast<size_t>(ModuloSupervisionado::Quantidade)> modulos{};
@@ -34,21 +35,31 @@ struct RecuperacaoPendente {
     ModuloSupervisionado modulo;
     AcaoRecuperacaoModulo acao;
     const char* nome;
+    uint32_t geracao;
 };
 
 void recuperar(void*) {
     RecuperacaoPendente pendente{};
     while (true) {
         if (xQueueReceive(fila_recuperacao, &pendente, portMAX_DELAY) != pdTRUE) continue;
+        auto& registro = modulos[static_cast<size_t>(pendente.modulo)];
+        portENTER_CRITICAL(&trava);
+        const bool vigente = registro.geracao == pendente.geracao &&
+            registro.recuperacao_pendente;
+        const bool executar = vigente && registro.estado.em_recuperacao;
+        if (vigente && !executar) registro.recuperacao_pendente = false;
+        portEXIT_CRITICAL(&trava);
+        if (!executar) continue;
         const esp_err_t resultado = pendente.acao();
         portENTER_CRITICAL(&trava);
-        auto& registro = modulos[static_cast<size_t>(pendente.modulo)];
-        if (registro.estado.registrado && registro.acao == pendente.acao) {
+        if (registro.geracao == pendente.geracao) {
             registro.recuperacao_pendente = false;
-            registro.estado.ultimo_resultado = resultado;
-            if (resultado != ESP_OK) {
-                registro.estado.em_recuperacao = false;
-                registro.estado.recuperacoes_com_falha++;
+            if (registro.estado.em_recuperacao) {
+                registro.estado.ultimo_resultado = resultado;
+                if (resultado != ESP_OK) {
+                    registro.estado.em_recuperacao = false;
+                    registro.estado.recuperacoes_com_falha++;
+                }
             }
         }
         portEXIT_CRITICAL(&trava);
@@ -65,11 +76,12 @@ RegistroModulo* localizar(ModuloSupervisionado modulo) {
 void tarefa(void*) {
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(configuracao::INTERVALO_SUPERVISAO_MS));
-        const uint32_t agora_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
         for (auto& registro : modulos) {
             AcaoRecuperacaoModulo acao = nullptr;
             const char* nome = nullptr;
+            uint32_t geracao = 0;
             portENTER_CRITICAL(&trava);
+            const uint32_t agora_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
             const uint32_t idade = agora_ms - registro.instante_ultimo_pulso_ms;
             registro.estado.idade_ultimo_pulso_ms = idade;
             if (registro.estado.registrado && registro.acao == nullptr) {
@@ -104,6 +116,7 @@ void tarefa(void*) {
                 registro.instante_ultimo_pulso_ms = agora_ms;
                 acao = registro.acao;
                 nome = registro.estado.nome;
+                geracao = registro.geracao;
                 registro.recuperacao_pendente = acao != nullptr;
             }
             portEXIT_CRITICAL(&trava);
@@ -111,17 +124,21 @@ void tarefa(void*) {
 
             ESP_LOGE(ETIQUETA, "%s sem atividade; iniciando recuperação localizada", nome);
             const RecuperacaoPendente pendente{
-                static_cast<ModuloSupervisionado>(&registro - modulos.data()), acao, nome};
+                static_cast<ModuloSupervisionado>(&registro - modulos.data()), acao, nome, geracao};
             const esp_err_t resultado = xQueueSend(fila_recuperacao, &pendente, 0) == pdTRUE
                                            ? ESP_OK : ESP_ERR_NO_MEM;
-            portENTER_CRITICAL(&trava);
-            registro.estado.ultimo_resultado = resultado;
             if (resultado != ESP_OK) {
-                registro.recuperacao_pendente = false;
-                registro.estado.em_recuperacao = false;
-                registro.estado.recuperacoes_com_falha++;
+                portENTER_CRITICAL(&trava);
+                if (registro.geracao == geracao) {
+                    registro.recuperacao_pendente = false;
+                    if (registro.estado.em_recuperacao) {
+                        registro.estado.ultimo_resultado = resultado;
+                        registro.estado.em_recuperacao = false;
+                        registro.estado.recuperacoes_com_falha++;
+                    }
+                }
+                portEXIT_CRITICAL(&trava);
             }
-            portEXIT_CRITICAL(&trava);
             if (resultado == ESP_OK) {
                 ESP_LOGI(ETIQUETA,
                          "Recuperação de %s enfileirada; aguardando novo pulso",
@@ -194,6 +211,8 @@ esp_err_t servico_supervisao_registrar(ModuloSupervisionado modulo, const char* 
     registro->estado.tempo_limite_ms = tempo_limite_ms;
     registro->acao = acao_recuperacao;
     registro->tarefa_monitorada = nullptr;
+    registro->recuperacao_pendente = false;
+    ++registro->geracao;
     registro->instante_ultimo_pulso_ms =
         static_cast<uint32_t>(esp_timer_get_time() / 1000);
     portEXIT_CRITICAL(&trava);
@@ -204,7 +223,9 @@ esp_err_t servico_supervisao_desregistrar(ModuloSupervisionado modulo) {
     RegistroModulo* registro = localizar(modulo);
     if (registro == nullptr) return ESP_ERR_INVALID_ARG;
     portENTER_CRITICAL(&trava);
+    const uint32_t geracao = registro->geracao + 1u;
     *registro = {};
+    registro->geracao = geracao;
     portEXIT_CRITICAL(&trava);
     return ESP_OK;
 }
@@ -247,8 +268,8 @@ EstadoModuloSupervisionado servico_supervisao_obter_estado(
     EstadoModuloSupervisionado copia{};
     RegistroModulo* registro = localizar(modulo);
     if (registro == nullptr) return copia;
-    const uint32_t agora_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
     portENTER_CRITICAL(&trava);
+    const uint32_t agora_ms = static_cast<uint32_t>(esp_timer_get_time() / 1000);
     copia = registro->estado;
     copia.idade_ultimo_pulso_ms = agora_ms - registro->instante_ultimo_pulso_ms;
     portEXIT_CRITICAL(&trava);

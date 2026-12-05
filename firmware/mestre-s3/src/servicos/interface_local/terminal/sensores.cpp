@@ -5,14 +5,21 @@
 #include <cstdio>
 
 #include "dispositivos/entradas/ina228.h"
+#include "dispositivos/saidas/ssd1306.h"
 #include "esp_log.h"
 #include "gerenciadores/i2c.h"
+#include "nucleo/configuracao/bateria.h"
+#include "nucleo/configuracao/i2c.h"
+#include "nucleo/configuracao/mpu6050.h"
+#include "nucleo/configuracao/odometro.h"
 #include "nucleo/configuracao/placa.h"
+#include "nucleo/configuracao/simulacao.h"
 #include "nucleo/configuracao/interface.h"
-#include "nucleo/configuracao/veiculo.h"
 #include "servicos/manutencao/diagnostico.h"
 #include "servicos/veiculo/aceleracao.h"
 #include "servicos/veiculo/aquisicao.h"
+#include "servicos/veiculo/controle.h"
+#include "protocolo_comandos.h"
 #include "servicos/veiculo/odometro.h"
 #include "servicos/veiculo/simulador.h"
 
@@ -56,7 +63,7 @@ void mostrar_menu_sensores() {
     const EstadoServicoAceleracao aceleracao =
         servico_aceleracao_obter_estado();
 
-    imprimir_titulo("SENSORES E DIAGNÓSTICO");
+    imprimir_titulo("SENSORES E DISPOSITIVOS");
     std::printf("Fonte configurada : %s\r\n",
                 configuracao::USAR_TELEMETRIA_SIMULADA
                     ? "simulador"
@@ -72,6 +79,11 @@ void mostrar_menu_sensores() {
                 servico_aquisicao_sensor_ativo(SensorControlado::Ina228) ? "sim" : "não");
     std::printf("                   Temperatura ESP=%s\r\n",
                 servico_aquisicao_sensor_ativo(SensorControlado::TemperaturaEsp) ? "sim" : "não");
+    const auto oled = tela_ssd1306_obter_estado();
+    std::printf("OLED SSD1306      : %s | endereço=0x%02X | erros=%lu\r\n",
+                !servico_aquisicao_sensor_ativo(SensorControlado::Oled) ? "pausada" :
+                oled.iniciada && oled.presente ? "disponível" : "indisponível",
+                static_cast<unsigned>(oled.endereco_i2c), static_cast<unsigned long>(oled.erros));
     std::printf("Saúde do mestre   : %s | causas=0x%03lX\r\n",
                 servico_diagnostico_nome_estado(saude.estado),
                 static_cast<unsigned long>(saude.causas_ativas));
@@ -193,7 +205,7 @@ void mostrar_menu_sensores() {
     std::printf("  [6] Ver somente encoders e odômetro\r\n");
     std::printf("  [7] Ver somente o barramento I2C\r\n");
     std::printf("  [8] Ver somente o INA228\r\n");
-    std::printf("  [9] Pausar ou retomar leituras dos sensores\r\n");
+    std::printf("  [9] Pausar ou retomar sensores e dispositivos\r\n");
     imprimir_prompt("[Enter] Voltar ao menu principal");
 }
 
@@ -203,15 +215,16 @@ void mostrar_controle_sensores() {
     constexpr SensorControlado lista[] = {
         SensorControlado::Adc, SensorControlado::Mpu6050,
         SensorControlado::Encoders, SensorControlado::Ina228,
-        SensorControlado::TemperaturaEsp};
-    constexpr const char* nomes[] = {"ADC", "MPU6050", "Encoders", "INA228", "Temperatura ESP"};
-    for (size_t indice = 0; indice < 5; ++indice) {
+        SensorControlado::TemperaturaEsp, SensorControlado::Oled};
+    constexpr const char* nomes[] = {"ADC", "MPU6050", "Encoders", "INA228", "Temperatura ESP", "OLED SSD1306"};
+    for (size_t indice = 0; indice < sizeof(lista) / sizeof(lista[0]); ++indice) {
         std::printf("  [%u] %-10s : %s\r\n", static_cast<unsigned>(indice + 3),
                     nomes[indice],
                     servico_aquisicao_sensor_ativo(lista[indice]) ? "leitura permitida" : "PAUSADO");
     }
-    std::printf("\r\n  [1] Pausar todas as leituras\r\n");
-    std::printf("  [2] Retomar todas as leituras\r\n");
+    std::printf("\r\n  [1] Pausar todos\r\n");
+    std::printf("  [2] Retomar todos\r\n");
+    std::printf("Desarme a tração para pausar o pedal ou os encoders.\r\n");
     std::printf("\r\nA escolha vale até reiniciar o mestre. Na simulação, os dados continuam\r\n");
     std::printf("simulados. O PCNT continua contando enquanto a leitura dos encoders está\r\n");
     std::printf("pausada; a velocidade publicada vira zero, sem indicar que o carro parou.\r\n");
@@ -308,8 +321,10 @@ void mostrar_leitura_mpu6050() {
     std::printf("WHO_AM_I          : 0x%02X (%s)\r\n",
                 static_cast<unsigned>(sensor.identificacao),
                 sensor.identificacao == 0x68 ? "padrão" : "não padrão, aceito");
-    std::printf("Endereço I2C      : 0x%02X\r\n",
-                static_cast<unsigned>(configuracao::ENDERECO_MPU6050));
+    if (sensor.inicializado)
+        std::printf("Endereço I2C      : 0x%02X\r\n", static_cast<unsigned>(sensor.endereco));
+    else
+        std::printf("Endereço I2C      : aguardando resposta em 0x68/0x69\r\n");
     std::printf("Configuração      : %s | ±2 g | ±250 °/s\r\n",
                  sensor.configuracao_verificada ? "verificada" : "NÃO VERIFICADA");
     std::printf("Serviço aquisição : %s\r\n",
@@ -446,6 +461,11 @@ void mostrar_leitura_i2c() {
     std::printf("Sondagens OK/aus. : %lu/%lu\r\n",
                 static_cast<unsigned long>(i2c.sondagens_ok),
                 static_cast<unsigned long>(i2c.enderecos_ausentes));
+    std::printf("Timeout fila / RX-TX: %lu/%lu\r\n",
+                static_cast<unsigned long>(i2c.esperas_expiradas),
+                static_cast<unsigned long>(i2c.timeouts_transferencia));
+    std::printf("Escritas DAC adiadas: %lu\r\n",
+                static_cast<unsigned long>(i2c.adiamentos_dac));
     std::printf("Último resultado  : %s\r\n",
                 esp_err_to_name(i2c.ultimo_erro));
     imprimir_rodape_monitor_sensor();
@@ -495,20 +515,18 @@ void tratar_menu_sensores(unsigned long opcao) {
 }
 
 void tratar_controle_sensores(unsigned long opcao) {
+    esp_err_t erro = ESP_OK;
     if (opcao == 1 || opcao == 2) {
-        servico_aquisicao_definir_todos_sensores(opcao == 2);
-        ESP_LOGI(ETIQUETA, "Aquisição de todos os sensores %s pelo terminal",
-                 opcao == 2 ? "retomada" : "pausada");
-    } else if (opcao >= 3 && opcao <= 7) {
+        erro = servico_controle_remoto_definir_aquisicao(SENSOR_MESTRE_TODOS, opcao == 2);
+    } else if (opcao >= 3 && opcao <= 8) {
         const SensorControlado sensor =
             static_cast<SensorControlado>(opcao - 3);
         const bool ativar = !servico_aquisicao_sensor_ativo(sensor);
-        servico_aquisicao_definir_sensor(sensor, ativar);
-        ESP_LOGI(ETIQUETA, "Aquisição do sensor %lu %s pelo terminal",
-                 opcao - 3, ativar ? "retomada" : "pausada");
+        erro = servico_controle_remoto_definir_aquisicao(static_cast<uint8_t>(sensor), ativar);
     } else {
         std::printf("\r\nOpção inválida.\r\n");
     }
+    if (erro != ESP_OK) std::printf("\r\nComando indisponível: %s\r\n", esp_err_to_name(erro));
     mostrar_controle_sensores();
 }
 

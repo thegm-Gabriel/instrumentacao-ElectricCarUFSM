@@ -2,12 +2,17 @@
 
 ## Partida, atualização e acionamento
 
-O Mestre inicia desarmado. O operador usa **Armar** após a inicialização e
-pelo menos 5 s desde a partida ou a última parada. O Mestre verifica a pinagem
+O Mestre inicia desarmado e tenta armar automaticamente após a inicialização.
+Por padrão, se o Mestre ainda não armou após 5 s, o LED amarelo fica contínuo.
+O Mestre continua tentando até completar 15 s e mostra o estado na aba Controle
+da Equipe. Os tempos ficam em **Desenvolvedor → Armamento**, são gravados na NVS
+e valem na próxima partida. O valor zero desativa o aviso de demora.
+O botão **Armar** permite uma nova tentativa. Depois de uma parada de emergência,
+o rearme é manual e exige esperar pelo menos 5 s. O Mestre verifica a pinagem
 habilitada, a marcha física, os sensores reais e coerentes, velocidade de até
 0,5 km/h, limites positivos, pedal solto por 500 ms e escrita de 0 V no DAC
-confirmada pelo I²C. A marcha respeita o teto configurado e o sentido inicial
-é frente. O armamento também exige uma nova amostra de pedal em zero antes
+confirmada pelo I²C. A marcha respeita o teto configurado e o sentido vem da
+chave física. O armamento também exige uma amostra recente de pedal em zero antes
 de liberar a tração.
 
 Uma instalação OTA de qualquer alvo ativa a parada antes da transferência e
@@ -19,8 +24,9 @@ o estado de controle.
 O relé previsto usa o contato **normalmente aberto (NA)**: bobina desligada
 significa entrada de habilitação do driver aberta. O código prepara as saídas
 de marcha L (modo A), M (nenhum modo), H (modo B), ré e bobina do relé,
-desligando o relé antes de mudar os demais sinais e aguardando 100 ms para
-religá-lo. O GPIO21 fecha o contato quando o Mestre autoriza a tração e confirma zero no DAC.
+mantendo o relé ligado nas trocas permitidas. O GPIO21 fecha o contato quando o
+Mestre autoriza a tração e confirma zero no DAC. Depois de abrir o contato, o
+Mestre aguarda pelo menos 100 ms antes de energizar novamente.
 Um resistor físico na base do transistor deve garantir bobina desligada
 durante reset e antes do firmware iniciar. Sem medir o circuito real, o estado
 de software não confirma que o driver foi desabilitado.
@@ -56,7 +62,7 @@ estado do Mestre, inclusive quando a simulação bloqueia a tração.
 
 Na página **Controle**, velocidade, corrente, tensão e potência da telemetria
 aparecem perto dos comandos. O acelerador real é o percentual da última
-referência confirmada no DAC, após limites e rampa. O freio e o estado de carga
+referência confirmada no DAC, após os limites. O freio e o estado de carga
 vêm da simulação quando ela está ativa. A leitura bruta do pedal Hall aparece
 na consulta de calibração e estado do pedal. O resumo de controle mostra
 marcha, sentido, limites e o tempo restante da parada. A
@@ -81,7 +87,7 @@ consultado automaticamente, além do botão **Atualizar estado**.
    medida de até 0,5 km/h. O sentido é independente de `L/M/H`.
 5. A zona morta fica em RAM até novo ajuste ou reinício. O teto percentual é
    salvo na NVS. A tensão mínima padrão é `DAC_TENSAO_MINIMA_SAIDA_MV` em
-   `include/nucleo/configuracao/veiculo.h`. Faça os ajustes de calibração com
+   `include/nucleo/configuracao/tracao.h`. Faça os ajustes de calibração com
    a parada ativa ou com o pedal solto. A falta de leitura local recente mantém
    a referência em zero.
 
@@ -121,7 +127,7 @@ Reduzir a faixa máxima abaixo da selecionada retira a seleção e zera o
 acelerador lido e permitido. Alterar o limite de velocidade também zera essa
 referência. Um limite de velocidade ou teto do acelerador igual a zero bloqueia
 a tração. Durante operação normal, o limitador reduz a referência antes do
-limite e permite retomada em rampa após confirmar a queda da velocidade.
+limite e permite retomada após confirmar a queda da velocidade.
 
 `reversao_solicitada` registra a escolha frente/ré do operador.
 `reversao_acionar_solicitado` só acompanha essa escolha quando o estado está
@@ -155,11 +161,12 @@ MCP4725; nenhum GPIO de marcha, reversão ou relé é comandado.
 
 Na aba **Controle**, **Permitir ré** libera a seleção de ré. **Bloquear ré**
 revoga a permissão e aciona a parada se já houver uma ré solicitada. O Mestre
-inicia com a ré bloqueada e valida a permissão antes de autorizar a saída de
+inicia com a ré permitida e valida a permissão antes de autorizar a saída de
 reversão. O painel habilita **Confirmar** após 3 s para mudanças de permissão
 e para rearme manual. A parada de emergência é enviada ao pressionar.
-Na configuração atual, o pino de reversão está sem ligação. A restrição vale
-para os comandos que passam pelo Mestre.
+A chave de ré seleciona aterrando o GPIO4. O GPIO47 aciona a saída em nível
+alto após confirmar a seleção, com o veículo armado e em condições de trocar
+de sentido.
 
 Todos os POST usam `/api/mestre?consulta=NOME`, com corpo textual contendo
 somente um inteiro decimal sem sinal. O servidor HTTP rejeita caracteres extras;
@@ -235,21 +242,23 @@ exigem nova leitura de pedal em zero.
 
 Em operação normal, o menor valor entre pedido do pedal, teto do acelerador e
 teto de velocidade define a saída. A faixa progressiva inicial é de até
-**3 km/h** antes do limite. Ao chegar ao limite, a referência zera mantendo a
-faixa e a habilitação do relé, se os demais intertravamentos estiverem
+**3 km/h** antes do limite. Ao chegar ao limite, o percentual de acelerador cai
+a zero e a referência volta ao mínimo configurado. A faixa e a habilitação do
+relé são mantidas se os demais intertravamentos estiverem
 atendidos. A retomada exige duas amostras novas abaixo da margem de até
 **0,30 km/h** e pode ocorrer com o pedal pressionado. Ambas as margens diminuem
 para limites baixos. O limitador atua sobre a tração positiva. A velocidade
 pode aumentar em descida com a referência do acelerador já em zero. Valide as
-margens de [`veiculo.h`](../firmware/mestre-s3/include/nucleo/configuracao/veiculo.h)
+margens de [`tracao.h`](../firmware/mestre-s3/include/nucleo/configuracao/tracao.h)
 em bancada.
 Tensão fora da faixa plausível de **0,3–2,7 V**, erro de ADC ou leitura pausada
 pelo terminal também bloqueiam o pedal. Se a falha ocorrer com pedal ativo,
 o mestre entra em parada. A zona morta retira o início do curso e reescala o
-restante até 100%. Com referência permitida zero, o comando ao DAC é zero;
-acima disso, a tensão parte do mínimo configurado e sobe até o valor nominal de
-5 V segundo o percentual permitido. A rampa limita o aumento da referência a
-25 pontos percentuais por segundo. A redução é imediata no cálculo da referência.
+restante até 100%. Com a tração habilitada, o DAC aplica o mínimo configurado em
+repouso e vai até o máximo calibrado conforme o percentual permitido. Quando
+uma rampa está configurada, ela limita a subida do acelerador na marcha em uso.
+A tarefa atualiza a referência a cada ciclo de 20 ms respeitando o limitador
+de velocidade. Com a tração cortada, o Mestre comanda 0 V.
 
 O menu 12 **Controle do veículo e pedal** do Mestre consulta a tensão do pedal
 e o estado do DAC, ajusta zona morta, tensão mínima e acelerador máximo e oferece
@@ -269,7 +278,71 @@ operador exclusivo; a revisão do estado não substitui autorização e ensaio.
 O GPIO5 lê o pedal e o MCP4725 aplica a referência do acelerador. Os modos
 A/B usam GPIO14/13, a ré usa GPIO47 e o relé usa GPIO21. Uma solicitação de ré
 sem permissão bloqueia a tração. A troca de direção em movimento ou com o pedal
-pressionado desarma o veículo.
+pressionado desarma o veículo. Para trocar L/M/H no mesmo sentido, a chave pode
+ser operada em movimento e com o pedal aplicado. Nas trocas permitidas o relé
+permanece energizado e o DAC aplica a tensão de repouso antes da comutação.
+A [tabela de sinalização do Mestre](mestre.md#leds-e-buzzer) descreve o LED
+e o som associados ao armamento, à parada e aos cortes.
+
+Uma leitura inválida do pedal ou do odômetro zera a referência do DAC no
+primeiro ciclo. O relé abre após pelo menos quatro ciclos consecutivos e
+80 ms desde a primeira leitura inválida. Depois de um corte confirmado, é
+necessário rearmar mesmo que o pedal estivesse solto.
+
+Ao armar, o Mestre espera o barramento I²C ficar disponível com o relé aberto.
+O Mestre reserva o barramento, confirma a escrita de zero no DAC, fecha o relé
+e escreve a tensão de repouso com o pedal bloqueado. A primeira escrita de
+repouso admite novas tentativas dentro de uma janela de 50 ms. Se a escrita
+continuar falhando, o Mestre abre o relé e exige rearme.
+
+Durante a operação, se outro dispositivo estiver usando o I²C, o controle
+adia a escrita e recalcula a referência no ciclo seguinte. O DAC conserva a
+última referência confirmada. Se essa referência estiver acima do repouso
+e precisar baixar, o relé abre no mesmo ciclo. Se o adiamento persistir
+por 50 ms, o controle abre o relé na próxima avaliação e registra a
+ocupação do I²C como motivo. Uma escrita enviada ao DAC e sem confirmação
+durante a operação normal exige corte imediato. A parada de emergência também
+abre o relé imediatamente.
+
+O painel acompanha o pedido até o Mestre informar a conclusão ou a interrupção.
+O terminal, o log e a aba **Controle** informam a causa do último corte.
+
+Os limites de marcha, velocidade e acelerador entram em vigor após gravar
+na NVS. Se a gravação falhar, o comando retorna erro e o Mestre conserva
+o limite anterior com o relé no estado em que já estava. Com o relé
+energizado, um limite em zero mantém o contato fechado e o DAC na tensão
+de repouso. Para retirar esse limite, solte o pedal. A mudança de limite de marcha que altera a marcha
+efetiva exige pedal solto e velocidade baixa. Se essas condições mudarem
+durante a gravação, o Mestre espera que voltem para comutar e mantém o
+acelerador em repouso nesse intervalo.
+
+### Perfis das marchas L, M e H
+
+Em **Comandos → Ajustes dos dispositivos → Mestre → Perfis de marcha**,
+configure um teto de velocidade e uma rampa de subida do acelerador para cada marcha. A edição
+requer o veículo desarmado. Os perfis são gravados na NVS do Mestre.
+
+Em frente, o teto do limitador é o maior entre a referência de velocidade
+configurada em **Controle** e o teto da marcha efetiva, já considerando a
+marcha máxima permitida. Por exemplo, com referência de 18 km/h e marcha
+M configurada em 22 km/h, o teto em uso é 22 km/h. O firmware limita os
+ajustes a 35 km/h. Referência de 0 km/h bloqueia a tração. A ré usa a
+referência de **Controle**. O painel mostra o teto calculado pelo Mestre.
+
+Teto de marcha em zero usa a referência do Controle. A rampa define quantos
+pontos percentuais de acelerador podem subir por segundo. Com rampa em zero,
+a subida segue diretamente o pedido permitido. Reduções do acelerador são
+imediatas, inclusive as impostas pelo limitador. Os perfis vêm com teto
+e rampa em zero.
+
+O prazo de armamento automático começa depois que o controle está
+disponível e após a validação de uma imagem OTA pendente, quando aplicável.
+O controle verifica pedal válido e solto, marcha estabilizada, permissão de
+ré, velocidade válida e baixa, limites positivos e DAC em zero. Enquanto
+tenta armar, o Mestre limita a 500 ms o intervalo entre sondagens de um DAC
+indisponível. Ao expirar o prazo, o log informa os bloqueios, a marcha física
+e a condição do DAC.
+O MPU6050 alimenta a telemetria e tem seu próprio diagnóstico.
 
 Na mesma PCB, o contato comum de K1 recebe `+48V`, o normalmente aberto leva
 ao `DRV_ENABLE_SW` e o normalmente fechado fica sem ligação. É necessário

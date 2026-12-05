@@ -1,5 +1,6 @@
 // Converte os registros do INA228 conforme a folha de dados da TI (SLYS021A).
 #include "dispositivos/entradas/ina228.h"
+#include "nucleo/calculos_veiculo.h"
 
 #include <cmath>
 
@@ -7,7 +8,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "gerenciadores/i2c.h"
-#include "nucleo/configuracao/placa.h"
+#include "nucleo/configuracao/bateria.h"
+#include "nucleo/configuracao/i2c.h"
 
 namespace {
 constexpr char ETIQUETA[] = "ina228";
@@ -39,11 +41,18 @@ constexpr uint64_t MASCARA_40_BITS = (1ULL << 40) - 1ULL;
 EstadoIna228 estado{};
 portMUX_TYPE trava_estado = portMUX_INITIALIZER_UNLOCKED;
 float current_lsb_a = 0.0f;
+int64_t instante_ultima_conversao_us = 0;
 
 esp_err_t ler_registro(uint8_t registro, uint8_t* bytes, size_t quantidade) {
-    return gerenciador_i2c_escrever_ler(
+    const TickType_t prazo = pdMS_TO_TICKS(configuracao::TEMPO_LIMITE_I2C_MS);
+    const esp_err_t erro = gerenciador_i2c_escrever_ler(
         configuracao::ENDERECO_INA228, &registro, 1, bytes, quantidade,
-        pdMS_TO_TICKS(configuracao::TEMPO_LIMITE_I2C_MS));
+        prazo);
+    // O driver legado devolve ESP_FAIL se um byte não recebe ACK. Uma nova
+    // leitura tolera um NACK breve sem reinicializar o monitor.
+    if (erro != ESP_FAIL || registro == REG_DIAG_ALRT) return erro;
+    return gerenciador_i2c_escrever_ler(
+        configuracao::ENDERECO_INA228, &registro, 1, bytes, quantidade, prazo);
 }
 
 esp_err_t ler_u16(uint8_t registro, uint16_t* valor) {
@@ -141,9 +150,11 @@ esp_err_t ina228_iniciar() {
     estado.calibracao = erro == ESP_OK ? static_cast<uint16_t>(calibracao) : 0;
     estado.ultimo_erro = erro;
     estado.ultima_leitura.valida = false;
+    if (erro == ESP_OK) estado.erros_consecutivos = 0;
     portEXIT_CRITICAL(&trava_estado);
     if (erro != ESP_OK) return erro;
     current_lsb_a = lsb;
+    instante_ultima_conversao_us = esp_timer_get_time();
     ESP_LOGI(ETIQUETA,
              "INA228 0x%02X pronto: shunt=%.3f mOhm, Imax=%.1f A, SHUNT_CAL=%ld",
              configuracao::ENDERECO_INA228, shunt * 1000.0f, limite, calibracao);
@@ -168,8 +179,13 @@ esp_err_t ina228_ler(LeituraIna228* destino) {
         erro = ESP_ERR_INVALID_RESPONSE;
     if (erro == ESP_OK && (diagnostico & DIAG_ERRO_MATEMATICO) != 0)
         erro = ESP_ERR_INVALID_RESPONSE;
-    if (erro == ESP_OK && (diagnostico & DIAG_CONVERSAO_PRONTA) == 0)
-        erro = ESP_ERR_INVALID_STATE;
+    if (erro == ESP_OK && (diagnostico & DIAG_CONVERSAO_PRONTA) == 0) {
+        if (esp_timer_get_time() - instante_ultima_conversao_us <=
+            configuracao::PRAZO_SENSORES_ELETRICOS_MS * 1000LL)
+            return ESP_ERR_NOT_FINISHED;
+        erro = ESP_ERR_TIMEOUT;
+    }
+    if (erro == ESP_OK) instante_ultima_conversao_us = esp_timer_get_time();
     if (erro == ESP_OK) erro = ler_u24(REG_VSHUNT, &shunt);
     if (erro == ESP_OK) erro = ler_u24(REG_VBUS, &barramento);
     if (erro == ESP_OK) erro = ler_u16(REG_DIETEMP, &temperatura);
@@ -180,7 +196,7 @@ esp_err_t ina228_ler(LeituraIna228* destino) {
     if (erro == ESP_OK && (diagnostico & DIAG_OVERFLOW_CARGA) == 0)
         erro = ler_u40(REG_CHARGE, &carga);
     if (erro != ESP_OK) {
-        registrar_erro(erro);
+        if (erro != ESP_ERR_NOT_FINISHED) registrar_erro(erro);
         return erro;
     }
 
@@ -190,7 +206,7 @@ esp_err_t ina228_ler(LeituraIna228* destino) {
     leitura.tensao_barramento_v = (barramento >> 4) * 0.0001953125f;
     leitura.corrente_a = sinalizar_20_bits(corrente) * current_lsb_a *
                          configuracao::SINAL_CORRENTE_INA228;
-    leitura.potencia_w = leitura.tensao_barramento_v * leitura.corrente_a;
+    leitura.potencia_w = calculos_veiculo::potencia_w(leitura.tensao_barramento_v, leitura.corrente_a);
     leitura.potencia_chip_w = potencia * 3.2f * current_lsb_a;
     leitura.temperatura_chip_c = static_cast<int16_t>(temperatura) * 0.0078125f;
     leitura.energia_valida = (diagnostico & DIAG_OVERFLOW_ENERGIA) == 0;
@@ -209,7 +225,7 @@ esp_err_t ina228_ler(LeituraIna228* destino) {
                      std::isfinite(leitura.potencia_w) &&
                      leitura.temperatura_chip_c >= -40.0f &&
                      leitura.temperatura_chip_c <= 125.0f &&
-                     leitura.tensao_barramento_v <= 65.535f &&
+                     leitura.tensao_barramento_v <= 85.0f &&
                      std::fabs(leitura.corrente_a) <=
                          configuracao::CORRENTE_MAXIMA_INA228_A * 1.01f;
     if (!leitura.valida) {

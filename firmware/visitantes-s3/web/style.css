@@ -41,7 +41,6 @@
   --track-light: #344a72;
   --track-outline: #7d94bf40;
   --peak-normal: #edf7ff;
-  --peak-regen: #f1e1ff;
   --held-reading-opacity: .67;
 
   --feed-live: #75d6b3;
@@ -100,7 +99,6 @@
   --track-light: #d8e3f4;
   --track-outline: #8da4c966;
   --peak-normal: #152b59;
-  --peak-regen: #483274;
   --held-reading-opacity: .81;
 
   --feed-live: #217451;
@@ -152,7 +150,7 @@ button, select { font: inherit }
 :focus-visible { outline: 2px solid var(--cobalt); outline-offset: 4px }
 .shell { width: min(1160px, calc(100% - clamp(28px, 7vw, 96px))); margin: auto; padding-bottom: 44px }
 
-.brake, .power-motion-card.is-regen, .is-slowing .speed-readout {
+.brake, .is-slowing .speed-readout {
   --reading-light: var(--violet-light);
   --reading-shade: var(--violet-shade);
   --fill-start: var(--violet-fill-start);
@@ -248,7 +246,7 @@ button, select { font: inherit }
 .hero-grid {
   display: grid;
   grid-template-columns: minmax(102px, .72fr) minmax(0, 1.28fr);
-  grid-template-areas: "readout readout" "pedals vehicle" "motion vehicle";
+  grid-template-areas: "readout readout" "pedals vehicle";
   align-items: center; gap: 13px 10px;
   margin-bottom: 13px;
 }
@@ -330,8 +328,6 @@ button, select { font: inherit }
 .pedal-label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 1px 5px; margin-bottom: 4px; font-size: 12px }
 .pedal-label strong { font-size: 14px; line-height: 1.25 }
 .pedal-label strong.empty { color: var(--muted); font-size: 10px; font-weight: 520 }
-.speed-footer { grid-area: motion; min-height: 22px }
-.speed-footer strong { color: var(--muted); font-size: 12px; font-weight: 650 }
 .peak-marker {
   --peak-ink: var(--peak-normal);
   --peak-glow: #88baff;
@@ -340,10 +336,6 @@ button, select { font: inherit }
   border-radius: 2px; background: var(--peak-ink);
   box-shadow: 0 0 0 1px var(--background), 0 0 7px var(--peak-glow);
   transform: translateX(-50%); opacity: 0; pointer-events: none;
-}
-.peak-marker.is-regen {
-  --peak-ink: var(--peak-regen);
-  --peak-glow: #c5a7ff;
 }
 .peak-marker.is-visible { animation: peak-reveal var(--peak-duration) ease-out both }
 @keyframes peak-reveal { 0%, 100% { opacity: 0 } 10%, 54% { opacity: 1 } }
@@ -479,7 +471,7 @@ body:is([data-feed="stale"], [data-feed="offline"]) :is(.speed-number,.pedal-pai
   .hero h1 { max-width: none }
   .hero-grid {
     grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
-    grid-template-areas: "readout vehicle" "pedals vehicle" "motion vehicle";
+    grid-template-areas: "readout vehicle" "pedals vehicle";
     grid-template-rows: auto auto 1fr; align-items: start;
     gap: clamp(12px, 2vw, 25px) 16px;
   }

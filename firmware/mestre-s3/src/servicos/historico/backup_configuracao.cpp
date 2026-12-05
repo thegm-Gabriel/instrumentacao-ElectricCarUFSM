@@ -24,6 +24,7 @@ uint32_t ultima_tentativa_backup_falha_ms = 0;
 bool aguarda_nova_tentativa_backup = false;
 uint32_t sequencia_backup = 0;
 uint64_t ultimo_odometro_backup_mm = UINT64_MAX;
+constexpr char ARQUIVO_TEMPORARIO[] = "/sdcard/configuracao_atual.txt.tmp";
 
 uint32_t checksum_backup(const char* dados, size_t tamanho) {
     uint32_t hash = 2166136261U;
@@ -61,15 +62,17 @@ bool ler_campo_backup(const char* conteudo, const char* chave, uint32_t* destino
     return true;
 }
 
-bool ler_backup(const char* caminho, BackupConfiguracao* backup) {
-    if (backup == nullptr) return false;
+enum class LeituraBackup { Invalido, Valido, Falha };
+
+LeituraBackup ler_backup(const char* caminho, BackupConfiguracao* backup) {
     FILE* arquivo = std::fopen(caminho, "rb");
-    if (arquivo == nullptr) return false;
+    if (arquivo == nullptr) return errno == ENOENT ? LeituraBackup::Invalido : LeituraBackup::Falha;
     char conteudo[1024]{};
     const size_t lidos = std::fread(conteudo, 1, sizeof(conteudo) - 1, arquivo);
     const bool completo = std::feof(arquivo) != 0;
-    std::fclose(arquivo);
-    if (!completo || lidos == 0) return false;
+    const bool erro = std::ferror(arquivo) != 0;
+    if (std::fclose(arquivo) != 0 || erro) return LeituraBackup::Falha;
+    if (!completo || lidos == 0) return LeituraBackup::Invalido;
     conteudo[lidos] = '\0';
     char* checksum = std::strstr(conteudo, "checksum=");
     unsigned esperado = 0;
@@ -81,7 +84,7 @@ bool ler_backup(const char* caminho, BackupConfiguracao* backup) {
                     &numero, &total) != 2 ||
         total > 1000000000000ULL ||
         checksum_backup(conteudo, static_cast<size_t>(checksum - conteudo)) != esperado) {
-        return false;
+        return LeituraBackup::Invalido;
     }
     uint32_t tentativas = 0;
     uint32_t automatico = 0;
@@ -107,12 +110,21 @@ bool ler_backup(const char* caminho, BackupConfiguracao* backup) {
         !ler_campo_backup(conteudo, "relatorio_ota_ms",
                           &backup->intervalos_relatorios_ms[3]) ||
         !ler_campo_backup(conteudo, "relatorios_pausados", &pausados) ||
-        pausados > 1) return false;
+        pausados > 1) return LeituraBackup::Invalido;
     backup->sequencia = numero;
     backup->odometro_mm = static_cast<uint64_t>(total);
     backup->politica_wifi.tentativas_por_rede = static_cast<uint8_t>(tentativas);
     backup->conexao_automatica_wifi = automatico != 0;
     backup->relatorios_pausados = pausados != 0;
+    return LeituraBackup::Valido;
+}
+
+bool promover_temporario() {
+    if ((std::remove(configuracao::ARQUIVO_BACKUP_CONFIGURACAO) != 0 && errno != ENOENT) ||
+        std::rename(ARQUIVO_TEMPORARIO, configuracao::ARQUIVO_BACKUP_CONFIGURACAO) != 0) {
+        ESP_LOGW(ETIQUETA, "Backup temporário preservado: errno=%d", errno);
+        return false;
+    }
     return true;
 }
 }  // namespace
@@ -120,12 +132,9 @@ bool ler_backup(const char* caminho, BackupConfiguracao* backup) {
 void recuperar() {
     BackupConfiguracao principal_backup{};
     BackupConfiguracao temporario_backup{};
-    const bool principal = ler_backup(configuracao::ARQUIVO_BACKUP_CONFIGURACAO,
-                                      &principal_backup);
-    char temporario[96]{};
-    std::snprintf(temporario, sizeof(temporario), "%s.tmp",
-                  configuracao::ARQUIVO_BACKUP_CONFIGURACAO);
-    const bool pendente = ler_backup(temporario, &temporario_backup);
+    const auto leitura_principal = ler_backup(configuracao::ARQUIVO_BACKUP_CONFIGURACAO, &principal_backup);
+    const bool principal = leitura_principal == LeituraBackup::Valido;
+    const bool pendente = ler_backup(ARQUIVO_TEMPORARIO, &temporario_backup) == LeituraBackup::Valido;
     if (!principal && !pendente) return;
     const bool usar_temporario = pendente &&
         (!principal || static_cast<int32_t>(temporario_backup.sequencia -
@@ -163,12 +172,7 @@ void recuperar() {
         ESP_LOGW(ETIQUETA, "Relatórios do SD não restaurados: %s",
                  esp_err_to_name(relatorios));
     }
-    if (usar_temporario) {
-        (void)std::remove(configuracao::ARQUIVO_BACKUP_CONFIGURACAO);
-        if (std::rename(temporario, configuracao::ARQUIVO_BACKUP_CONFIGURACAO) != 0) {
-            ESP_LOGW(ETIQUETA, "Backup temporário válido preservado: errno=%d", errno);
-        }
-    }
+    if (usar_temporario && leitura_principal != LeituraBackup::Falha) promover_temporario();
 }
 
 void atualizar(uint32_t instante) {
@@ -187,6 +191,27 @@ void atualizar(uint32_t instante) {
     if (ota.intervalo_verificacao_minutos == 0) return;
     aguarda_nova_tentativa_backup = true;
     ultima_tentativa_backup_falha_ms = instante;
+    BackupConfiguracao pendente{};
+    const auto leitura_pendente = ler_backup(ARQUIVO_TEMPORARIO, &pendente);
+    if (leitura_pendente == LeituraBackup::Falha) {
+        ESP_LOGW(ETIQUETA, "Falha ao verificar backup temporário no SD");
+        return;
+    }
+    BackupConfiguracao principal{};
+    const auto leitura_principal = ler_backup(configuracao::ARQUIVO_BACKUP_CONFIGURACAO, &principal);
+    if (leitura_principal == LeituraBackup::Falha) {
+        ESP_LOGW(ETIQUETA, "Falha ao verificar backup principal no SD");
+        return;
+    }
+    if (leitura_pendente == LeituraBackup::Valido &&
+        (leitura_principal != LeituraBackup::Valido ||
+         static_cast<int32_t>(pendente.sequencia - principal.sequencia) > 0)) {
+        // A cópia pendente precisa continuar disponível até o destino ser confirmado.
+        if (!promover_temporario()) return;
+        principal = pendente;
+    }
+    if (leitura_principal == LeituraBackup::Valido || leitura_pendente == LeituraBackup::Valido)
+        sequencia_backup = principal.sequencia;
     const uint32_t proxima_sequencia_backup = sequencia_backup + 1;
     // Um minuto limita desgaste do SD; o retrato guarda configuração sem senhas.
     char conteudo[1024]{};
@@ -239,10 +264,7 @@ void atualizar(uint32_t instante) {
     const int final = std::snprintf(conteudo + usados, sizeof(conteudo) - usados,
                                     "checksum=%08" PRIx32 "\n", hash);
     if (final <= 0 || final >= static_cast<int>(sizeof(conteudo) - usados)) return;
-    char temporario[96]{};
-    std::snprintf(temporario, sizeof(temporario), "%s.tmp",
-                  configuracao::ARQUIVO_BACKUP_CONFIGURACAO);
-    FILE* arquivo = std::fopen(temporario, "wb");
+    FILE* arquivo = std::fopen(ARQUIVO_TEMPORARIO, "wb");
     if (arquivo == nullptr) {
         ESP_LOGW(ETIQUETA, "Falha ao abrir backup SD: errno=%d", errno);
         return;
@@ -255,11 +277,7 @@ void atualizar(uint32_t instante) {
         ESP_LOGW(ETIQUETA, "Falha ao gravar backup SD: errno=%d", errno);
         return;
     }
-    (void)std::remove(configuracao::ARQUIVO_BACKUP_CONFIGURACAO);
-    if (std::rename(temporario, configuracao::ARQUIVO_BACKUP_CONFIGURACAO) != 0) {
-        ESP_LOGW(ETIQUETA, "Backup temporário preservado: errno=%d", errno);
-        return;
-    }
+    if (!promover_temporario()) return;
     sequencia_backup = proxima_sequencia_backup;
     aguarda_nova_tentativa_backup = false;
     ultimo_backup_ms = instante;

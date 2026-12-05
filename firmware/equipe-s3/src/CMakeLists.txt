@@ -14,6 +14,14 @@ idf_component_register(
         "../../compartilhado/protocolos"
     PRIV_REQUIRES
         app_update
-        nvs_flash
+        esp_driver_gpio
         esp_driver_tsens
+        esp_driver_uart
+        esp_event
+        esp_http_server
+        esp_netif
+        esp_timer
+        esp_wifi
+        lwip
+        nvs_flash
         spi_flash)

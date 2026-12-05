@@ -106,7 +106,7 @@ Antes da montagem, confira a [pinagem](pinagem.md), os níveis de 3,3 V e o GND
 comum. Copie
 `firmware/mestre-s3/include/nucleo/segredos_ota.exemplo.h` para
 `segredos_ota.h` e preencha só a cópia local. Revise geometria, orientação e
-limites em [`veiculo.h`](../firmware/mestre-s3/include/nucleo/configuracao/veiculo.h). Consulte o [mapa de configuração do mestre](mestre.md#configuração-e-tarefas) para localizar os demais padrões.
+limites no [mapa de configuração do Mestre](mestre.md#configuração-e-tarefas).
 Configure o Google apenas se o upload remoto for utilizado. O manual de
 [ferramentas](ferramentas.md) mostra como gerar as páginas incorporadas e
 o cabeçalho local de credenciais.

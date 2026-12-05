@@ -152,7 +152,7 @@ comportamento quando o SD falha.
 | Mudança | Verificações necessárias |
 |---|---|
 | Campo ou enquadramento UART | Atualizar o contrato em `firmware/compartilhado/protocolos`, os três consumidores, [protocolos](protocolos.md) e testes de parser/CRC. |
-| GPIO, escala física ou montagem | Ajustar a [pinagem da placa](../firmware/mestre-s3/include/nucleo/configuracao/placa.h) ou a [calibração do veículo](../firmware/mestre-s3/include/nucleo/configuracao/veiculo.h), atualizar a [pinagem documentada](pinagem.md) e validar em bancada. |
+| GPIO, escala física ou montagem | Consultar a [pinagem da placa](../firmware/mestre-s3/include/nucleo/configuracao/placa.h) e o [mapa de configuração do Mestre](mestre.md#configuração-e-tarefas), atualizar a [pinagem documentada](pinagem.md) e validar em bancada. |
 | Comando ou resposta | Preservar identificador, resultado e tamanho; revisar servidor HTTP, estado assíncrono e [satélites](satelites.md). |
 | Tela web | Editar HTML/CSS/JS em `web/`, executar o respectivo `gerar_painel.py` e revisar celular e computador. O `.c` gerado acompanha a fonte no Git. |
 | Tarefa ou buffer | Medir pilha, maior bloco interno, PSRAM e tempo sob Wi-Fi/OTA antes de mudar prioridades ou afinidade. |

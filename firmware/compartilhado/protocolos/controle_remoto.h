@@ -5,7 +5,9 @@
 
 #define CONTROLE_REMOTO_FORMATO_LEGADO 6u
 #define CONTROLE_REMOTO_FORMATO_REARME 7u
-#define CONTROLE_REMOTO_FORMATO 8u
+#define CONTROLE_REMOTO_FORMATO_DAC 8u
+#define CONTROLE_REMOTO_FORMATO_CORTE_RELE 9u
+#define CONTROLE_REMOTO_FORMATO 10u
 #define CONTROLE_REMOTO_VELOCIDADE_MAXIMA 3500u /* centésimos de km/h */
 #define CONTROLE_REMOTO_ACELERADOR_MAXIMO 1000u /* décimos de % */
 #define CONTROLE_REMOTO_EXPIRACAO_PEDAL_MS 300u
@@ -29,6 +31,10 @@ typedef enum {
     CONTROLE_ESTADO_ACELERANDO = 3,
     CONTROLE_ESTADO_FALHA = 4,
     CONTROLE_ESTADO_LIMITANDO_VELOCIDADE = 5,
+    CONTROLE_ESTADO_ARMAMENTO_AUTOMATICO = 6,
+    CONTROLE_ESTADO_ARMAMENTO_EXPIRADO = 7,
+    CONTROLE_ESTADO_ARMAMENTO_DEMORADO = 8,
+    CONTROLE_ESTADO_ARMAMENTO_MANUAL = 9,
 } estado_operacao_remota_t;
 
 #define CONTROLE_BLOQUEIO_SEM_FAIXA (1u << 0)
@@ -39,6 +45,18 @@ typedef enum {
 #define CONTROLE_BLOQUEIO_PARTIDA_OU_OTA (1u << 5)
 #define CONTROLE_BLOQUEIO_PEDAL_INDISPONIVEL (1u << 6)
 #define CONTROLE_BLOQUEIO_FALHA_TRAVADA (1u << 7)
+
+#define RELE_CORTE_PEDAL (1u << 0)
+#define RELE_CORTE_MPU (1u << 1)
+#define RELE_CORTE_ODOMETRO (1u << 2)
+#define RELE_CORTE_PARADA (1u << 3)
+#define RELE_CORTE_OTA (1u << 4)
+#define RELE_CORTE_DAC (1u << 5)
+#define RELE_CORTE_SAIDAS (1u << 6)
+#define RELE_CORTE_INTERTRAVAMENTO (1u << 7)
+// Combinação reservada para uma atualização do DAC que ficou sem acesso ao I²C.
+#define RELE_CORTE_DAC_ADIADO (RELE_CORTE_DAC | RELE_CORTE_INTERTRAVAMENTO)
+#define RELE_CORTE_MASCARA_SENSORES (RELE_CORTE_PEDAL | RELE_CORTE_MPU | RELE_CORTE_ODOMETRO)
 
 typedef struct __attribute__((packed)) {
     uint8_t formato;
@@ -71,13 +89,17 @@ typedef struct __attribute__((packed)) {
     uint8_t dac_disponivel;
     uint8_t pedal_disponivel;
     uint8_t partida_concluida;
-    uint8_t armamento_inicial_pendente; /* Requer armar após partida, parada ou desarme de proteção. */
+    uint8_t armamento_inicial_pendente; /* Estado desarmado, aguardando validação das condições de armamento. */
     uint8_t ota_em_andamento;
     uint8_t dac_zero_confirmado; /* Confirma escrita I2C, não mede VOUT. */
     uint8_t reversao_permitida;
     uint32_t rearme_restante_ms;
     uint8_t dac_isolado_habilitado;
+    uint32_t ultimo_corte_rele; /* Contador nos 24 bits altos e causas nos oito bits baixos. */
+    uint32_t teto_velocidade_centesimos_kmh; /* Limite calculado pelo Mestre para a marcha em uso. */
 } estado_controle_remoto_t;
 
 #define CONTROLE_REMOTO_TAMANHO_LEGADO offsetof(estado_controle_remoto_t, reversao_permitida)
 #define CONTROLE_REMOTO_TAMANHO_REARME offsetof(estado_controle_remoto_t, dac_isolado_habilitado)
+#define CONTROLE_REMOTO_TAMANHO_DAC offsetof(estado_controle_remoto_t, ultimo_corte_rele)
+#define CONTROLE_REMOTO_TAMANHO_CORTE_RELE offsetof(estado_controle_remoto_t, teto_velocidade_centesimos_kmh)

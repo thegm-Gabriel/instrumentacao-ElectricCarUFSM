@@ -27,6 +27,7 @@ idf_component_register(
         "servicos/comunicacao/wifi_sessoes.cpp"
 
         "servicos/historico/backup_configuracao.cpp"
+        "servicos/historico/registro_autonomia.cpp"
         "servicos/historico/registro_sd.cpp"
         "servicos/historico/upload_google.cpp"
 
@@ -48,18 +49,27 @@ idf_component_register(
         "servicos/veiculo/controle.cpp"
         "servicos/veiculo/odometro.cpp"
         "servicos/veiculo/simulador.cpp"
+        "servicos/veiculo/telemetria_veiculo.cpp"
     INCLUDE_DIRS
         "../include"
         "../../compartilhado/protocolos"
     PRIV_REQUIRES
         app_update
+        driver
+        esp_adc
+        esp_event
         esp_http_client
         esp_https_ota
         esp_netif
         esp_psram
+        esp_timer
+        esp_driver_gpio
+        esp_driver_ledc
         esp_driver_pcnt
         esp_driver_rmt
         esp_driver_spi
+        esp_driver_tsens
+        esp_driver_uart
         esp_wifi
         fatfs
         json

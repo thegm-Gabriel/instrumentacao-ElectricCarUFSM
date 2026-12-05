@@ -90,12 +90,13 @@ pendente. Caso contrário, tenta preservá-lo como `.incompleto`. Um arquivo em
 uso também é fechado antes de começar uma sincronização solicitada, para que
 as amostras já registradas possam entrar no lote.
 
-O CSV traz `tempo_sessao_ms` (tempo do mestre em milissegundos desde o boot),
-leituras disponíveis, campos ainda sem sensor físico e a coluna `simulado`.
-**Zero não comprova medição real** para um campo ainda não instrumentado. Os
-gráficos do navegador guardam apenas as amostras recebidas naquela página;
-não substituem o CSV do cartão. Logs e cópias de configuração do SD **não**
-são enviados por esta integração.
+O CSV novo começa com `tempo_s`, em segundos desde a partida do Mestre,
+e inclui horário de Brasília quando sincronizado. As colunas de velocidade,
+distância, energia e movimento usam unidades no cabeçalho. Células vazias
+indicam leituras indisponíveis, e `origem` distingue dados reais e simulados.
+A integração também aceita o formato anterior com `tempo_sessao_ms`.
+Os gráficos do navegador guardam as amostras recebidas naquela página.
+O envio ao Google é reservado aos CSVs de telemetria.
 
 Sem cartão montado, o Mestre continua publicando telemetria ao vivo. O
 registrador tenta montar ou remontar o cartão a cada **30 s** após uma falha de

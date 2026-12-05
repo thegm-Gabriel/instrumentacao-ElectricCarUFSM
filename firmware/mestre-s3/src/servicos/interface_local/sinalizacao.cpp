@@ -1,28 +1,31 @@
 // Traduz estados do sistema em padrões de LEDs e buzzer.
-#include "nucleo/configuracao/tarefas.h"
 #include "servicos/interface_local/sinalizacao.h"
 
+#include <atomic>
 #include <cstddef>
 
 #include "esp_log.h"
+#include "dispositivos/saidas/gpio_veiculo.h"
 #include "nucleo/tempo.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "gerenciadores/indicadores.h"
-#include "nucleo/configuracao/placa.h"
+#include "nucleo/configuracao/tarefas.h"
+#include "protocolo_comandos.h"
 #include "servicos/manutencao/ajustes.h"
 #include "nucleo/configuracao/interface.h"
 #include "servicos/manutencao/diagnostico.h"
 #include "servicos/manutencao/ota.h"
-#include "servicos/historico/registro_sd.h"
 #include "servicos/comunicacao/wifi_sessoes.h"
+#include "servicos/veiculo/controle.h"
 
 namespace {
 constexpr char ETIQUETA[] = "sinalizacao";
 constexpr TickType_t PASSO_TAREFA = pdMS_TO_TICKS(configuracao::PASSO_SINALIZACAO_MS);
 static_assert(PASSO_TAREFA > 0);
 constexpr UBaseType_t CAPACIDADE_FILA_EVENTOS = 8;
+constexpr int64_t PASSO_TESTE_LED_MS = 350;
 
 struct NotaMusical {
     uint16_t frequencia_hz;
@@ -36,87 +39,43 @@ struct Melodia {
     std::size_t quantidade;
 };
 
-enum class PrioridadeSom : uint8_t {
-    Rotina = 1,
-    Operacao = 2,
-    Aviso = 3,
-    Ota = 4,
-    FalhaOta = 5,
-    FalhaCritica = 6,
+struct TesteBuzzer {
+    uint16_t frequencia_hz = 0;
+    uint16_t duracao_ms = 0;
 };
 
-enum class FaseMelodia : uint8_t {
-    Pausa,
-    Soando,
+struct EventoPendente {
+    EventoSinalizacao tipo;
+    TesteBuzzer buzzer;
 };
 
-constexpr NotaMusical NOTAS_INICIALIZACAO[] = {
-    {660, 80, 60, 24}, {880, 120, 0, 28},
+enum class PadraoAviso : uint8_t {
+    Desligado,
+    Aguardando,
+    Pronto,
+    Atencao,
+    Atualizacao,
+    Parada,
+    Falha,
 };
-constexpr NotaMusical NOTAS_PRONTO[] = {
-    {1047, 100, 0, 30},
+
+constexpr NotaMusical NOTAS_ARMADO[] = {
+    {500, 140, 70, 42}, {940, 200, 0, 42},
 };
-constexpr NotaMusical NOTAS_CONFIRMACAO[] = {
-    {659, 70, 30, 22}, {784, 110, 0, 24},
-};
-constexpr NotaMusical NOTAS_AVISO[] = {
-    {1500, 100, 120, 40}, {1500, 100, 0, 40},
-};
-constexpr NotaMusical NOTAS_FALHA_OTA[] = {
-    {1200, 140, 80, 42}, {800, 240, 0, 45},
+constexpr NotaMusical NOTAS_PARADA[] = {
+    {440, 400, 0, 55},
 };
 constexpr NotaMusical NOTAS_FALHA[] = {
-    {2200, 180, 100, 65}, {2200, 180, 100, 65}, {2200, 360, 0, 65},
+    {620, 140, 100, 65}, {620, 140, 100, 65}, {620, 140, 0, 65},
 };
-constexpr NotaMusical NOTAS_OTA_DISPONIVEL[] = {
-    {880, 80, 220, 28}, {880, 80, 0, 28},
-};
-constexpr NotaMusical NOTAS_OTA_BAIXANDO[] = {
-    {980, 120, 60, 33}, {740, 120, 60, 33}, {980, 120, 0, 33},
-};
-constexpr NotaMusical NOTAS_OTA_CONCLUIDO[] = {
-    {784, 100, 60, 30}, {1047, 100, 60, 34}, {1319, 200, 0, 37},
-};
-constexpr NotaMusical NOTAS_GOOGLE_INICIANDO[] = {
-    {587, 75, 35, 22}, {740, 115, 0, 24},
-};
-constexpr NotaMusical NOTAS_GOOGLE_CONCLUIDO[] = {
-    {659, 80, 35, 25}, {880, 150, 0, 28},
-};
-constexpr NotaMusical NOTAS_GOOGLE_FALHA[] = {
-    {587, 120, 65, 29}, {440, 185, 0, 31},
-};
-
-constexpr Melodia MELODIA_INICIALIZACAO{
-    NOTAS_INICIALIZACAO, sizeof(NOTAS_INICIALIZACAO) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_PRONTO{NOTAS_PRONTO,
-                                 sizeof(NOTAS_PRONTO) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_CONFIRMACAO{
-    NOTAS_CONFIRMACAO, sizeof(NOTAS_CONFIRMACAO) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_AVISO{NOTAS_AVISO,
-                                sizeof(NOTAS_AVISO) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_FALHA_OTA{
-    NOTAS_FALHA_OTA, sizeof(NOTAS_FALHA_OTA) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_FALHA{NOTAS_FALHA,
-                                sizeof(NOTAS_FALHA) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_OTA_DISPONIVEL{
-    NOTAS_OTA_DISPONIVEL, sizeof(NOTAS_OTA_DISPONIVEL) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_OTA_BAIXANDO{
-    NOTAS_OTA_BAIXANDO, sizeof(NOTAS_OTA_BAIXANDO) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_OTA_CONCLUIDO{
-    NOTAS_OTA_CONCLUIDO, sizeof(NOTAS_OTA_CONCLUIDO) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_GOOGLE_INICIANDO{
-    NOTAS_GOOGLE_INICIANDO, sizeof(NOTAS_GOOGLE_INICIANDO) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_GOOGLE_CONCLUIDO{
-    NOTAS_GOOGLE_CONCLUIDO, sizeof(NOTAS_GOOGLE_CONCLUIDO) / sizeof(NotaMusical)};
-constexpr Melodia MELODIA_GOOGLE_FALHA{
-    NOTAS_GOOGLE_FALHA, sizeof(NOTAS_GOOGLE_FALHA) / sizeof(NotaMusical)};
+constexpr Melodia MELODIA_ARMADO{NOTAS_ARMADO, 2};
+constexpr Melodia MELODIA_PARADA{NOTAS_PARADA, 1};
+constexpr Melodia MELODIA_FALHA{NOTAS_FALHA, 3};
 
 struct SequenciadorMelodia {
     const Melodia* melodia = nullptr;
-    PrioridadeSom prioridade = PrioridadeSom::Rotina;
     std::size_t indice = 0;
-    FaseMelodia fase = FaseMelodia::Pausa;
+    bool soando = false;
     int64_t proxima_transicao_ms = 0;
 };
 
@@ -125,21 +84,16 @@ TaskHandle_t tarefa_sinalizacao_handle = nullptr;
 portMUX_TYPE trava_situacao = portMUX_INITIALIZER_UNLOCKED;
 SituacaoSinalizacao situacao{};
 SequenciadorMelodia sequenciador{};
+std::atomic_bool som_liberado{false};
+std::atomic_bool aviso_prioritario_ativo{false};
 bool falha_critica_travada = false;
 bool sistema_pronto = false;
-bool som_pronto_pendente = false;
 int64_t aviso_temporario_ate_ms = 0;
 int64_t proximo_alarme_falha_ms = 0;
-int64_t proximo_alarme_ota_falha_ms = 0;
-int64_t proximo_aviso_sonoro_ms = 0;
 int64_t ota_concluida_ate_ms = 0;
 int64_t ultimo_log_erro_hardware_ms = -5000;
 uint32_t conclusoes_ota_observadas = 0;
 EstadoValidacaoOta validacao_mestre_observada = EstadoValidacaoOta::Inativa;
-bool ota_disponivel_sinalizada = false;
-uint32_t sincronizacoes_google_iniciadas_observadas = 0;
-uint32_t sincronizacoes_google_finalizadas_observadas = 0;
-bool sincronizacao_google_em_andamento = false;
 
 void registrar_resultado_hardware(esp_err_t erro) {
     if (erro == ESP_OK) {
@@ -169,17 +123,16 @@ void atualizar_situacao_publica(EstadoSinalizacao estado) {
     portEXIT_CRITICAL(&trava_situacao);
 }
 
-bool iniciar_melodia(const Melodia& melodia, PrioridadeSom prioridade,
-                    int64_t instante_ms) {
-    if (sequenciador.melodia != nullptr &&
-        prioridade < sequenciador.prioridade) return false;
+void interromper_melodia() {
+    if (sequenciador.melodia == nullptr) return;
     registrar_resultado_hardware(gerenciador_indicadores_silenciar());
+    sequenciador = {};
+}
+
+void iniciar_melodia(const Melodia& melodia, int64_t instante_ms) {
+    interromper_melodia();
     sequenciador.melodia = &melodia;
-    sequenciador.prioridade = prioridade;
-    sequenciador.indice = 0;
-    sequenciador.fase = FaseMelodia::Pausa;
     sequenciador.proxima_transicao_ms = instante_ms;
-    return true;
 }
 
 void atualizar_melodia(int64_t instante_ms) {
@@ -189,22 +142,23 @@ void atualizar_melodia(int64_t instante_ms) {
     }
 
     const NotaMusical& nota = sequenciador.melodia->notas[sequenciador.indice];
-    if (sequenciador.fase == FaseMelodia::Soando) {
+    if (sequenciador.soando) {
         registrar_resultado_hardware(gerenciador_indicadores_silenciar());
         if (++sequenciador.indice == sequenciador.melodia->quantidade) {
             sequenciador = {};
             return;
         }
         sequenciador.proxima_transicao_ms = instante_ms + nota.pausa_apos_ms;
-        sequenciador.fase = FaseMelodia::Pausa;
+        sequenciador.soando = false;
         return;
     }
     const uint8_t limite = ajustes_desenvolvedor_obter().buzzer_intensidade_percentual;
     const uint8_t intensidade = nota.intensidade_percentual < limite
         ? nota.intensidade_percentual : limite;
-    registrar_resultado_hardware(gerenciador_indicadores_tocar_tom(nota.frequencia_hz, intensidade));
+    const esp_err_t erro = gerenciador_indicadores_tocar_tom(nota.frequencia_hz, intensidade);
+    registrar_resultado_hardware(erro);
+    sequenciador.soando = true;
     sequenciador.proxima_transicao_ms = instante_ms + nota.duracao_ms;
-    sequenciador.fase = FaseMelodia::Soando;
 }
 
 EstadoSinalizacao determinar_estado_automatico(int64_t instante_ms) {
@@ -220,9 +174,6 @@ EstadoSinalizacao determinar_estado_automatico(int64_t instante_ms) {
     }
     conclusoes_ota_observadas = ota.conclusoes;
     validacao_mestre_observada = ota.validacao_mestre;
-    if (ota.estado == EstadoServicoOta::Atualizado || ota.estado == EstadoServicoOta::Cancelado ||
-        ota.estado == EstadoServicoOta::Baixando || ota.estado == EstadoServicoOta::Aplicado)
-        ota_disponivel_sinalizada = false;
 
     if (saude.estado == EstadoSaudeSistema::Falha) return EstadoSinalizacao::Falha;
     if (ota.validacao_mestre == EstadoValidacaoOta::Validando ||
@@ -230,13 +181,15 @@ EstadoSinalizacao determinar_estado_automatico(int64_t instante_ms) {
         return EstadoSinalizacao::OtaValidando;
     if (ota.estado == EstadoServicoOta::Baixando || ota.estado == EstadoServicoOta::Aplicado)
         return EstadoSinalizacao::OtaBaixando;
-    if (ota.estado == EstadoServicoOta::Falha)
+    if (ota.estado == EstadoServicoOta::Falha ||
+        ota.validacao_mestre == EstadoValidacaoOta::Falha ||
+        ota.validacao_mestre == EstadoValidacaoOta::Revertida)
         return EstadoSinalizacao::OtaFalha;
-    if (instante_ms < aviso_temporario_ate_ms ||
+    if (instante_ms < ota_concluida_ate_ms) return EstadoSinalizacao::OtaConcluido;
+    if (ota.estado == EstadoServicoOta::RedeIndisponivel || instante_ms < aviso_temporario_ate_ms ||
         saude.estado == EstadoSaudeSistema::Atencao ||
         saude.estado == EstadoSaudeSistema::Recuperando)
         return EstadoSinalizacao::Aviso;
-    if (instante_ms < ota_concluida_ate_ms) return EstadoSinalizacao::OtaConcluido;
     if (ota.estado == EstadoServicoOta::AguardandoAutorizacao)
         return EstadoSinalizacao::OtaAguardandoAutorizacao;
     if (ota.estado == EstadoServicoOta::AguardandoRede || ota.estado == EstadoServicoOta::Verificando)
@@ -245,149 +198,72 @@ EstadoSinalizacao determinar_estado_automatico(int64_t instante_ms) {
     return EstadoSinalizacao::Saudavel;
 }
 
-constexpr bool pulsos(int64_t decorrido_ms, uint32_t periodo_ms, uint32_t aceso_ms,
-                      uint32_t intervalo_ms = 0, uint8_t quantidade = 1) {
-    const uint32_t fase = static_cast<uint32_t>(decorrido_ms % periodo_ms);
-    return fase / (aceso_ms + intervalo_ms) < quantidade &&
-           fase % (aceso_ms + intervalo_ms) < aceso_ms;
+constexpr bool led_piscando(int64_t decorrido_ms, uint32_t periodo_ms) {
+    return decorrido_ms % periodo_ms < periodo_ms / 2;
 }
 
-EstadoLeds leds_para_estado(EstadoSinalizacao estado, int64_t decorrido_ms) {
+PadraoAviso determinar_padrao(EstadoSinalizacao estado, const estado_controle_remoto_t& controle,
+                             bool armado, bool parada_ota) {
+    if (falha_critica_travada || (controle.bloqueios & CONTROLE_BLOQUEIO_FALHA_TRAVADA))
+        return PadraoAviso::Falha;
+    if (controle.ota_em_andamento) return PadraoAviso::Atualizacao;
+    if (controle.parada_solicitada && !parada_ota) return PadraoAviso::Parada;
+
+    const uint8_t ultimo_corte = static_cast<uint8_t>(controle.ultimo_corte_rele);
+    const bool falha_tracao = (ultimo_corte & (RELE_CORTE_MASCARA_SENSORES |
+        RELE_CORTE_DAC | RELE_CORTE_SAIDAS | RELE_CORTE_INTERTRAVAMENTO)) != 0;
+    if (controle.atuacao_habilitada && !armado && falha_tracao) return PadraoAviso::Falha;
+    if (controle.atuacao_habilitada &&
+        controle.estado_operacao == CONTROLE_ESTADO_ARMAMENTO_EXPIRADO &&
+        (!controle.dac_disponivel || !controle.pedal_disponivel ||
+         (controle.bloqueios & CONTROLE_BLOQUEIO_SEM_SENSORES))) return PadraoAviso::Falha;
+
+    if (!controle.partida_concluida ||
+        controle.estado_operacao == CONTROLE_ESTADO_ARMAMENTO_AUTOMATICO)
+        return PadraoAviso::Aguardando;
+    if ((!armado && controle.atuacao_habilitada) ||
+        controle.bloqueios == CONTROLE_BLOQUEIO_SEM_LIMITES ||
+        estado == EstadoSinalizacao::Aviso || estado == EstadoSinalizacao::OtaFalha ||
+        estado == EstadoSinalizacao::Falha) return PadraoAviso::Atencao;
+    return PadraoAviso::Pronto;
+}
+
+EstadoLeds leds_para_padrao(PadraoAviso padrao, int64_t decorrido_ms) {
     constexpr uint8_t brilho = configuracao::BRILHO_LED_INTEGRADO;
-    constexpr CorLed branco{brilho, brilho, brilho};
     constexpr CorLed verde{0, brilho, 0};
-    constexpr CorLed ciano{0, brilho, brilho};
-    constexpr CorLed azul{0, 0, brilho};
-    constexpr CorLed roxo{brilho / 2, 0, brilho};
     constexpr CorLed amarelo{brilho, brilho / 2, 0};
     constexpr CorLed vermelho{brilho, 0, 0};
 
-    EstadoLeds leds{};
-    switch (estado) {
-        case EstadoSinalizacao::Inicializando:
-            leds.amarelo = pulsos(decorrido_ms, 1200, 600);
-            if (leds.amarelo) leds.integrado = branco;
+    switch (padrao) {
+        case PadraoAviso::Aguardando:
+            if (led_piscando(decorrido_ms, 1200)) return {false, false, true, amarelo};
             break;
-        case EstadoSinalizacao::Saudavel:
-        case EstadoSinalizacao::WifiAtivo: {
-            leds.verde = true;
-            const bool atividade = sincronizacao_google_em_andamento
-                ? pulsos(decorrido_ms, 1600, 160, 160, 2)
-                : estado == EstadoSinalizacao::WifiAtivo && pulsos(decorrido_ms, 3000, 160);
-            leds.integrado = atividade ? ciano : verde;
+        case PadraoAviso::Pronto:
+            return {false, true, false, verde};
+        case PadraoAviso::Atencao:
+            return {false, false, true, amarelo};
+        case PadraoAviso::Atualizacao:
+            if (led_piscando(decorrido_ms, 400)) return {false, false, true, amarelo};
             break;
-        }
-        case EstadoSinalizacao::OtaVerificando:
-            leds.verde = true;
-            leds.integrado = pulsos(decorrido_ms, 1400, 350) ? azul : verde;
+        case PadraoAviso::Parada:
+            return {true, false, false, vermelho};
+        case PadraoAviso::Falha:
+            if (led_piscando(decorrido_ms, 1000)) return {true, false, false, vermelho};
             break;
-        case EstadoSinalizacao::OtaAguardandoAutorizacao:
-            leds.amarelo = pulsos(decorrido_ms, 2400, 160, 180, 2);
-            if (leds.amarelo) leds.integrado = azul;
-            break;
-        case EstadoSinalizacao::OtaBaixando:
-            leds.amarelo = pulsos(decorrido_ms, 500, 250);
-            if (leds.amarelo) leds.integrado = roxo;
-            break;
-        case EstadoSinalizacao::OtaValidando:
-            leds.amarelo = true;
-            leds.integrado = pulsos(decorrido_ms, 1800, 180, 180, 2) ? roxo : amarelo;
-            break;
-        case EstadoSinalizacao::OtaConcluido:
-            leds.verde = pulsos(decorrido_ms, 1800, 160, 160, 3);
-            if (leds.verde) leds.integrado = verde;
-            break;
-        case EstadoSinalizacao::OtaFalha:
-            leds.vermelho = pulsos(decorrido_ms, 1000, 500);
-            leds.amarelo = !leds.vermelho;
-            leds.integrado = leds.vermelho ? vermelho : amarelo;
-            break;
-        case EstadoSinalizacao::Aviso:
-            leds.amarelo = pulsos(decorrido_ms, 1200, 900);
-            if (leds.amarelo) leds.integrado = amarelo;
-            break;
-        case EstadoSinalizacao::Falha:
-            leds.vermelho = true;
-            leds.integrado = vermelho;
-            break;
-        case EstadoSinalizacao::Desligado:
+        case PadraoAviso::Desligado:
             break;
     }
-    return leds;
+    return {};
 }
 
-void tratar_transicao(EstadoSinalizacao anterior, EstadoSinalizacao atual,
-                      int64_t instante_ms) {
-    if (anterior == atual) return;
-    if ((anterior == EstadoSinalizacao::Falha &&
-         sequenciador.prioridade == PrioridadeSom::FalhaCritica) ||
-        (anterior == EstadoSinalizacao::OtaFalha &&
-         sequenciador.prioridade == PrioridadeSom::FalhaOta)) {
-        registrar_resultado_hardware(gerenciador_indicadores_silenciar());
-        sequenciador = {};
-    }
-    ESP_LOGI(ETIQUETA, "Estado visual: %s -> %s",
-             servico_sinalizacao_nome_estado(anterior),
-             servico_sinalizacao_nome_estado(atual));
-    switch (atual) {
-        case EstadoSinalizacao::Inicializando:
-            iniciar_melodia(MELODIA_INICIALIZACAO, PrioridadeSom::Rotina, instante_ms);
-            break;
-        case EstadoSinalizacao::Saudavel:
-            break;
-        case EstadoSinalizacao::WifiAtivo:
-        case EstadoSinalizacao::OtaVerificando:
-        case EstadoSinalizacao::OtaValidando:
-            // Entrada no Wi-Fi e consulta OTA são frequentes: indicação apenas por LED.
-            break;
-        case EstadoSinalizacao::OtaAguardandoAutorizacao:
-            if (!ota_disponivel_sinalizada)
-                ota_disponivel_sinalizada =
-                    iniciar_melodia(MELODIA_OTA_DISPONIVEL, PrioridadeSom::Ota, instante_ms);
-            break;
-        case EstadoSinalizacao::OtaBaixando:
-            iniciar_melodia(MELODIA_OTA_BAIXANDO, PrioridadeSom::Ota, instante_ms);
-            break;
-        case EstadoSinalizacao::OtaConcluido:
-            iniciar_melodia(MELODIA_OTA_CONCLUIDO, PrioridadeSom::Ota, instante_ms);
-            break;
-        case EstadoSinalizacao::OtaFalha:
-            iniciar_melodia(MELODIA_FALHA_OTA, PrioridadeSom::FalhaOta, instante_ms);
-            proximo_alarme_ota_falha_ms =
-                instante_ms + configuracao::INTERVALO_ALARME_OTA_FALHA_MS;
-            break;
-        case EstadoSinalizacao::Aviso:
-            if (instante_ms >= proximo_aviso_sonoro_ms) {
-                if (iniciar_melodia(MELODIA_AVISO, PrioridadeSom::Aviso,
-                                    instante_ms)) {
-                    proximo_aviso_sonoro_ms = instante_ms + configuracao::INTERVALO_AVISOS_SONOROS_MS;
-                }
-            }
-            break;
-        case EstadoSinalizacao::Falha:
-            iniciar_melodia(MELODIA_FALHA, PrioridadeSom::FalhaCritica, instante_ms);
-            proximo_alarme_falha_ms = instante_ms + configuracao::INTERVALO_ALARME_FALHA_MS;
-            break;
-        default:
-            break;
-    }
-}
-
-void tratar_evento(EventoSinalizacao evento, int64_t instante_ms,
-                  bool* confirmacao_pendente) {
+void tratar_evento(const EventoPendente& evento, int64_t instante_ms,
+                  TesteBuzzer& teste_buzzer_pendente, int64_t& inicio_teste_leds_ms) {
     portENTER_CRITICAL(&trava_situacao);
     situacao.eventos_recebidos++;
     portEXIT_CRITICAL(&trava_situacao);
-    switch (evento) {
-        case EventoSinalizacao::Inicializacao:
-            sistema_pronto = false;
-            break;
+    switch (evento.tipo) {
         case EventoSinalizacao::SistemaPronto:
             sistema_pronto = true;
-            som_pronto_pendente = true;
-            break;
-        case EventoSinalizacao::OperacaoConfirmada:
-            *confirmacao_pendente = true;
             break;
         case EventoSinalizacao::AvisoTemporario:
             aviso_temporario_ate_ms = instante_ms + configuracao::DURACAO_AVISO_TEMPORARIO_MS;
@@ -398,65 +274,36 @@ void tratar_evento(EventoSinalizacao evento, int64_t instante_ms,
         case EventoSinalizacao::LimparFalhaCritica:
             falha_critica_travada = false;
             break;
-    }
-}
-
-bool som_de_rotina_permitido(EstadoSinalizacao estado) {
-    return estado == EstadoSinalizacao::Saudavel ||
-           estado == EstadoSinalizacao::WifiAtivo;
-}
-
-void detectar_sincronizacao_google(EstadoSinalizacao estado_atual,
-                                  int64_t instante_ms) {
-    const EstadoRegistroTelemetria registro =
-        servico_registro_telemetria_obter_estado();
-    sincronizacao_google_em_andamento = registro.sincronizacao_em_andamento;
-    if (registro.sincronizacoes_finalizadas !=
-        sincronizacoes_google_finalizadas_observadas) {
-        sincronizacoes_google_finalizadas_observadas =
-            registro.sincronizacoes_finalizadas;
-        sincronizacoes_google_iniciadas_observadas =
-            registro.sincronizacoes_iniciadas;
-        ESP_LOGI(ETIQUETA, "Sincronização Google %s",
-                 registro.ultimo_resultado_sincronizacao == ESP_OK
-                     ? "concluída" : "falhou");
-        const bool sucesso = registro.ultimo_resultado_sincronizacao == ESP_OK;
-        if (som_de_rotina_permitido(estado_atual) ||
-            (!sucesso && estado_atual == EstadoSinalizacao::Aviso &&
-             sequenciador.melodia != &MELODIA_AVISO)) {
-            iniciar_melodia(sucesso ? MELODIA_GOOGLE_CONCLUIDO
-                                    : MELODIA_GOOGLE_FALHA,
-                            sucesso ? PrioridadeSom::Operacao
-                                    : PrioridadeSom::Aviso,
-                            instante_ms);
-        }
-    } else if (registro.sincronizacoes_iniciadas !=
-               sincronizacoes_google_iniciadas_observadas) {
-        sincronizacoes_google_iniciadas_observadas =
-            registro.sincronizacoes_iniciadas;
-        if (som_de_rotina_permitido(estado_atual)) {
-            iniciar_melodia(MELODIA_GOOGLE_INICIANDO,
-                            PrioridadeSom::Operacao, instante_ms);
-        }
+        case EventoSinalizacao::TestarBuzzer:
+            teste_buzzer_pendente = evento.buzzer;
+            break;
+        case EventoSinalizacao::TestarLeds:
+            inicio_teste_leds_ms = instante_ms;
+            break;
     }
 }
 
 void tarefa_sinalizacao(void*) {
-    EstadoSinalizacao estado_anterior = EstadoSinalizacao::Desligado;
     EstadoSinalizacao estado_atual = EstadoSinalizacao::Inicializando;
     EstadoLeds leds_anteriores{};
     bool primeira_escrita = true;
+    TesteBuzzer teste_buzzer_pendente{};
+    NotaMusical nota_teste{};
+    const Melodia melodia_teste{&nota_teste, 1};
+    int64_t inicio_teste_leds_ms = -1;
+    bool armado_anterior = false;
+    bool parada_ota = false;
+    PadraoAviso padrao_anterior = PadraoAviso::Desligado;
     int64_t inicio_estado_ms = 0;
     int64_t proxima_tentativa_leds_ms = 0;
     int64_t proxima_avaliacao_servicos_ms = 0;
     while (true) {
         const int64_t instante_ms = tempo_monotonico::agora_ms();
-        EventoSinalizacao evento{};
+        EventoPendente evento{};
         bool evento_recebido = false;
-        bool servicos_avaliados = false;
-        bool confirmacao_pendente = false;
-        while (xQueueReceive(fila_eventos, &evento, 0) == pdTRUE) {
-            tratar_evento(evento, instante_ms, &confirmacao_pendente);
+        for (UBaseType_t i = 0; i < CAPACIDADE_FILA_EVENTOS &&
+             xQueueReceive(fila_eventos, &evento, 0) == pdTRUE; ++i) {
+            tratar_evento(evento, instante_ms, teste_buzzer_pendente, inicio_teste_leds_ms);
             evento_recebido = true;
         }
 
@@ -464,40 +311,57 @@ void tarefa_sinalizacao(void*) {
             estado_atual = determinar_estado_automatico(instante_ms);
             proxima_avaliacao_servicos_ms =
                 instante_ms + configuracao::INTERVALO_AVALIACAO_SERVICOS_MS;
-            servicos_avaliados = true;
         }
-        if (estado_anterior != estado_atual) {
+        const auto controle = servico_controle_remoto_obter_estado();
+        const bool armado = controle.atuacao_habilitada && saidas_veiculo_rele_ligado();
+        if (!controle.parada_solicitada) parada_ota = false;
+        else if (controle.ota_em_andamento) parada_ota = true;
+
+        const PadraoAviso padrao = determinar_padrao(estado_atual, controle, armado, parada_ota);
+        const bool mudou = padrao != padrao_anterior;
+        const bool aviso_prioritario = padrao == PadraoAviso::Falha ||
+            padrao == PadraoAviso::Parada || padrao == PadraoAviso::Atualizacao;
+        aviso_prioritario_ativo.store(aviso_prioritario);
+        if (mudou) {
             inicio_estado_ms = instante_ms;
-            tratar_transicao(estado_anterior, estado_atual, instante_ms);
+            if (aviso_prioritario || padrao_anterior == PadraoAviso::Falha ||
+                padrao_anterior == PadraoAviso::Parada)
+                interromper_melodia();
+            if (padrao == PadraoAviso::Falha) proximo_alarme_falha_ms = instante_ms;
         }
-        if (som_pronto_pendente && som_de_rotina_permitido(estado_atual)) {
-            if (iniciar_melodia(MELODIA_PRONTO, PrioridadeSom::Rotina,
-                                instante_ms)) {
-                som_pronto_pendente = false;
+        // Evita sobrepor testes locais a uma falha, parada ou atualização.
+        if (aviso_prioritario) {
+            inicio_teste_leds_ms = -1;
+            teste_buzzer_pendente = {};
+        }
+        if (som_liberado.load()) {
+            if (padrao == PadraoAviso::Falha && instante_ms >= proximo_alarme_falha_ms) {
+                iniciar_melodia(MELODIA_FALHA, instante_ms);
+                proximo_alarme_falha_ms = instante_ms + configuracao::INTERVALO_ALARME_FALHA_MS;
+            } else if (padrao == PadraoAviso::Parada && mudou) {
+                iniciar_melodia(MELODIA_PARADA, instante_ms);
+            } else if (armado && !armado_anterior && !aviso_prioritario) {
+                iniciar_melodia(MELODIA_ARMADO, instante_ms);
+            } else if (sequenciador.melodia == nullptr && teste_buzzer_pendente.duracao_ms > 0) {
+                nota_teste = {teste_buzzer_pendente.frequencia_hz, teste_buzzer_pendente.duracao_ms, 0, 45};
+                teste_buzzer_pendente = {};
+                iniciar_melodia(melodia_teste, instante_ms);
             }
         }
-        if (confirmacao_pendente && som_de_rotina_permitido(estado_atual)) {
-            iniciar_melodia(MELODIA_CONFIRMACAO,
-                            PrioridadeSom::Operacao, instante_ms);
-        }
-        if (servicos_avaliados) {
-            detectar_sincronizacao_google(estado_atual, instante_ms);
-        }
-        if (estado_atual == EstadoSinalizacao::Falha &&
-            sequenciador.melodia == nullptr &&
-            instante_ms >= proximo_alarme_falha_ms) {
-            iniciar_melodia(MELODIA_FALHA, PrioridadeSom::FalhaCritica, instante_ms);
-            proximo_alarme_falha_ms = instante_ms + configuracao::INTERVALO_ALARME_FALHA_MS;
-        }
-        if (estado_atual == EstadoSinalizacao::OtaFalha &&
-            sequenciador.melodia == nullptr &&
-            instante_ms >= proximo_alarme_ota_falha_ms) {
-            iniciar_melodia(MELODIA_FALHA_OTA, PrioridadeSom::FalhaOta, instante_ms);
-            proximo_alarme_ota_falha_ms =
-                instante_ms + configuracao::INTERVALO_ALARME_OTA_FALHA_MS;
-        }
+        armado_anterior = armado;
+        padrao_anterior = padrao;
 
-        EstadoLeds leds = leds_para_estado(estado_atual, instante_ms - inicio_estado_ms);
+        EstadoLeds leds = leds_para_padrao(padrao, instante_ms - inicio_estado_ms);
+        if (inicio_teste_leds_ms >= 0) {
+            const auto etapa = (instante_ms - inicio_teste_leds_ms) / PASSO_TESTE_LED_MS;
+            if (falha_critica_travada || etapa >= 3) inicio_teste_leds_ms = -1;
+            else {
+                const uint8_t brilho = configuracao::BRILHO_LED_INTEGRADO;
+                leds = {etapa == 0, etapa == 1, etapa == 2,
+                    {static_cast<uint8_t>(etapa != 1 ? brilho : 0),
+                     static_cast<uint8_t>(etapa == 1 ? brilho : etapa == 2 ? brilho / 2 : 0), 0}};
+            }
+        }
         if (!ajustes_desenvolvedor_led_integrado_ativo()) leds.integrado = {};
         if (instante_ms >= proxima_tentativa_leds_ms &&
             (primeira_escrita || !(leds == leds_anteriores))) {
@@ -511,9 +375,8 @@ void tarefa_sinalizacao(void*) {
                 proxima_tentativa_leds_ms = instante_ms + 500;
             }
         }
-        atualizar_melodia(instante_ms);
+        atualizar_melodia(tempo_monotonico::agora_ms());
         atualizar_situacao_publica(estado_atual);
-        estado_anterior = estado_atual;
         vTaskDelay(PASSO_TAREFA);
     }
 }
@@ -527,25 +390,10 @@ esp_err_t servico_sinalizacao_iniciar() {
 
     esp_err_t erro = gerenciador_indicadores_iniciar();
     if (erro != ESP_OK) return erro;
-    fila_eventos = xQueueCreate(CAPACIDADE_FILA_EVENTOS, sizeof(EventoSinalizacao));
+    fila_eventos = xQueueCreate(CAPACIDADE_FILA_EVENTOS, sizeof(EventoPendente));
     if (fila_eventos == nullptr) return ESP_ERR_NO_MEM;
 
-    sistema_pronto = false;
-    som_pronto_pendente = false;
-    falha_critica_travada = false;
-    aviso_temporario_ate_ms = 0;
-    proximo_alarme_falha_ms = 0;
-    proximo_alarme_ota_falha_ms = 0;
-    proximo_aviso_sonoro_ms = 0;
-    ota_concluida_ate_ms = 0;
-    ota_disponivel_sinalizada = false;
-    validacao_mestre_observada = EstadoValidacaoOta::Inativa;
     conclusoes_ota_observadas = servico_ota_obter_situacao().conclusoes;
-    const EstadoRegistroTelemetria registro =
-        servico_registro_telemetria_obter_estado();
-    sincronizacoes_google_iniciadas_observadas = registro.sincronizacoes_iniciadas;
-    sincronizacoes_google_finalizadas_observadas = registro.sincronizacoes_finalizadas;
-    sincronizacao_google_em_andamento = registro.sincronizacao_em_andamento;
     portENTER_CRITICAL(&trava_situacao);
     situacao = {};
     situacao.iniciado = true;
@@ -565,15 +413,22 @@ esp_err_t servico_sinalizacao_iniciar() {
     return ESP_OK;
 }
 
-esp_err_t servico_sinalizacao_notificar(EventoSinalizacao evento) {
+void servico_sinalizacao_liberar_som() {
+    som_liberado.store(true);
+}
+
+static esp_err_t enfileirar_evento(const EventoPendente& evento) {
     if (fila_eventos == nullptr) return ESP_ERR_INVALID_STATE;
-    const bool urgente = evento == EventoSinalizacao::FalhaCritica ||
-                         evento == EventoSinalizacao::LimparFalhaCritica;
+    if (aviso_prioritario_ativo.load() &&
+        (evento.tipo == EventoSinalizacao::TestarLeds || evento.tipo == EventoSinalizacao::TestarBuzzer))
+        return ESP_ERR_INVALID_STATE;
+    const bool urgente = evento.tipo == EventoSinalizacao::FalhaCritica ||
+                         evento.tipo == EventoSinalizacao::LimparFalhaCritica;
     // Mantém a ordem entre ativação e limpeza da falha crítica.
     BaseType_t resultado = xQueueSend(fila_eventos, &evento, 0);
     if (resultado != pdTRUE && urgente) {
         // Reserva espaço para uma mudança crítica mesmo sob rajada de eventos.
-        EventoSinalizacao descartado{};
+        EventoPendente descartado{};
         if (xQueueReceive(fila_eventos, &descartado, 0) == pdTRUE) {
             portENTER_CRITICAL(&trava_situacao);
             situacao.eventos_descartados++;
@@ -587,10 +442,23 @@ esp_err_t servico_sinalizacao_notificar(EventoSinalizacao evento) {
         situacao.ultimo_erro = ESP_ERR_TIMEOUT;
         portEXIT_CRITICAL(&trava_situacao);
         ESP_LOGW(ETIQUETA, "Fila de eventos cheia; sinalização %u descartada",
-                 static_cast<unsigned>(evento));
+                 static_cast<unsigned>(evento.tipo));
         return ESP_ERR_TIMEOUT;
     }
     return ESP_OK;
+}
+
+esp_err_t servico_sinalizacao_notificar(EventoSinalizacao evento) {
+    if (evento == EventoSinalizacao::TestarBuzzer)
+        return servico_sinalizacao_testar_buzzer(TESTE_BUZZER_FREQUENCIA_PADRAO_HZ,
+                                               TESTE_BUZZER_DURACAO_PADRAO_MS);
+    return enfileirar_evento({evento, {}});
+}
+
+esp_err_t servico_sinalizacao_testar_buzzer(uint32_t frequencia_hz, uint32_t duracao_ms) {
+    if (!teste_buzzer_parametros_validos(frequencia_hz, duracao_ms)) return ESP_ERR_INVALID_ARG;
+    return enfileirar_evento({EventoSinalizacao::TestarBuzzer,
+        {static_cast<uint16_t>(frequencia_hz), static_cast<uint16_t>(duracao_ms)}});
 }
 
 SituacaoSinalizacao servico_sinalizacao_obter_situacao() {

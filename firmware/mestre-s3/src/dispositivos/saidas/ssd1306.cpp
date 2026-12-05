@@ -9,7 +9,9 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "gerenciadores/i2c.h"
-#include "nucleo/configuracao/placa.h"
+#include "nucleo/memoria.h"
+#include "nucleo/configuracao/i2c.h"
+#include "nucleo/configuracao/interface.h"
 
 namespace {
 constexpr char ETIQUETA[] = "tela_ssd1306";
@@ -49,8 +51,8 @@ constexpr uint8_t FONTE_LETRAS[26][5] = {
 SemaphoreHandle_t mutex_tela = nullptr;
 portMUX_TYPE trava_estado = portMUX_INITIALIZER_UNLOCKED;
 EstadoTelaSsd1306 estado{};
-uint8_t quadro_atual[TAMANHO_QUADRO]{};
-uint8_t novo_quadro[TAMANHO_QUADRO]{};
+uint8_t* quadro_atual = nullptr;
+uint8_t* novo_quadro = nullptr;
 bool quadro_atual_valido = false;
 
 void registrar_resultado(esp_err_t erro) {
@@ -160,7 +162,26 @@ esp_err_t enviar_comandos(uint8_t endereco, const uint8_t* comandos,
         pdMS_TO_TICKS(configuracao::TEMPO_LIMITE_I2C_MS));
 }
 
-esp_err_t enviar_quadro(uint8_t endereco, const uint8_t* quadro) {
+esp_err_t enviar_quadro(uint8_t endereco, const uint8_t* quadro,
+                        const uint8_t* anterior = nullptr) {
+    // Redesenha apenas as páginas alteradas, liberando o barramento entre elas.
+    if (anterior != nullptr) {
+        for (std::size_t pagina = 0; pagina < PAGINAS; ++pagina) {
+            const std::size_t inicio = pagina * COLUNAS;
+            if (std::memcmp(&quadro[inicio], &anterior[inicio], COLUNAS) == 0) continue;
+            const auto indice = static_cast<uint8_t>(pagina);
+            const uint8_t area[] = {0x21, 0x00, 0x7F, 0x22, indice, indice};
+            esp_err_t erro = enviar_comandos(endereco, area, sizeof(area));
+            if (erro != ESP_OK) return erro;
+            uint8_t pacote[COLUNAS + 1];
+            pacote[0] = 0x40;
+            std::memcpy(&pacote[1], &quadro[inicio], COLUNAS);
+            erro = gerenciador_i2c_escrever(endereco, pacote, sizeof(pacote),
+                pdMS_TO_TICKS(configuracao::TEMPO_LIMITE_I2C_MS));
+            if (erro != ESP_OK) return erro;
+        }
+        return ESP_OK;
+    }
     const uint8_t definir_area[] = {0x21, 0x00, 0x7F, 0x22, 0x00, 0x07};
     esp_err_t erro = enviar_comandos(endereco, definir_area, sizeof(definir_area));
     if (erro != ESP_OK) return erro;
@@ -177,19 +198,19 @@ esp_err_t enviar_quadro(uint8_t endereco, const uint8_t* quadro) {
     return ESP_OK;
 }
 
-uint8_t localizar_tela() {
+esp_err_t localizar_tela(uint8_t& encontrado) {
     const uint8_t enderecos[] = {
         configuracao::ENDERECO_TELA_SSD1306_PRINCIPAL,
         configuracao::ENDERECO_TELA_SSD1306_ALTERNATIVO,
     };
     for (uint8_t endereco : enderecos) {
-        if (gerenciador_i2c_sondar(
-                endereco,
-                pdMS_TO_TICKS(configuracao::TEMPO_LIMITE_I2C_MS)) == ESP_OK) {
-            return endereco;
-        }
+        const esp_err_t erro = gerenciador_i2c_sondar(
+            endereco, pdMS_TO_TICKS(configuracao::TEMPO_LIMITE_I2C_MS));
+        if (erro == ESP_FAIL) continue;
+        if (erro == ESP_OK) encontrado = endereco;
+        return erro;
     }
-    return 0;
+    return ESP_ERR_NOT_FOUND;
 }
 }  // namespace
 
@@ -209,16 +230,26 @@ esp_err_t tela_ssd1306_iniciar() {
     }
     // Dá tempo para o circuito de power-on reset dos módulos sem pino RST.
     vTaskDelay(pdMS_TO_TICKS(50));
-    const uint8_t endereco = localizar_tela();
-    if (endereco == 0) erro = ESP_ERR_NOT_FOUND;
+    uint8_t endereco = 0;
+    erro = localizar_tela(endereco);
     if (erro != ESP_OK) {
-        registrar_resultado(erro);
         xSemaphoreGive(mutex_tela);
-        ESP_LOGW(ETIQUETA,
-                 "Tela não encontrada nos endereços 0x%02X e 0x%02X",
-                 static_cast<unsigned>(configuracao::ENDERECO_TELA_SSD1306_PRINCIPAL),
-                 static_cast<unsigned>(configuracao::ENDERECO_TELA_SSD1306_ALTERNATIVO));
+        if (erro != ESP_ERR_NOT_FINISHED) {
+            registrar_resultado(erro);
+            ESP_LOGW(ETIQUETA, "Não foi possível localizar a SSD1306: %s", esp_err_to_name(erro));
+        }
         return erro;
+    }
+
+    if (quadro_atual == nullptr) {
+        // Enviar quadro copia cada página para a pilha interna antes do I2C.
+        quadro_atual = static_cast<uint8_t*>(memoria::alocar_dados(2, TAMANHO_QUADRO));
+        if (quadro_atual == nullptr) {
+            registrar_resultado(ESP_ERR_NO_MEM);
+            xSemaphoreGive(mutex_tela);
+            return ESP_ERR_NO_MEM;
+        }
+        novo_quadro = quadro_atual + TAMANHO_QUADRO;
     }
 
     const uint8_t inicializacao[] = {
@@ -229,8 +260,12 @@ esp_err_t tela_ssd1306_iniciar() {
     };
     erro = enviar_comandos(endereco, inicializacao, sizeof(inicializacao));
     if (erro == ESP_OK) {
-        std::memset(quadro_atual, 0, sizeof(quadro_atual));
+        std::memset(quadro_atual, 0, TAMANHO_QUADRO);
         erro = enviar_quadro(endereco, quadro_atual);
+    }
+    if (erro == ESP_ERR_NOT_FINISHED) {
+        xSemaphoreGive(mutex_tela);
+        return erro;
     }
 
     portENTER_CRITICAL(&trava_estado);
@@ -257,6 +292,24 @@ esp_err_t tela_ssd1306_iniciar() {
     return erro;
 }
 
+esp_err_t tela_ssd1306_definir_ligada(bool ligada) {
+    const auto tela = tela_ssd1306_obter_estado();
+    if (!tela.iniciada || mutex_tela == nullptr) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(mutex_tela, portMAX_DELAY);
+    const uint8_t comando = ligada ? 0xAF : 0xAE;
+    const esp_err_t erro = enviar_comandos(tela.endereco_i2c, &comando, sizeof(comando));
+    if (erro != ESP_OK && erro != ESP_ERR_NOT_FINISHED) {
+        portENTER_CRITICAL(&trava_estado);
+        estado.iniciada = false;
+        estado.presente = false;
+        portEXIT_CRITICAL(&trava_estado);
+        quadro_atual_valido = false;
+        registrar_resultado(erro);
+    }
+    xSemaphoreGive(mutex_tela);
+    return erro;
+}
+
 static esp_err_t exibir_conteudo(const char* const* linhas,
                                  std::size_t quantidade_linhas,
                                  int percentual_decimos) {
@@ -271,7 +324,7 @@ static esp_err_t exibir_conteudo(const char* const* linhas,
     }
 
     xSemaphoreTake(mutex_tela, portMAX_DELAY);
-    std::memset(novo_quadro, 0, sizeof(novo_quadro));
+    std::memset(novo_quadro, 0, TAMANHO_QUADRO);
     for (std::size_t pagina = 0; pagina < quantidade_linhas; ++pagina) {
         desenhar_linha(pagina, linhas[pagina]);
     }
@@ -279,7 +332,7 @@ static esp_err_t exibir_conteudo(const char* const* linhas,
         desenhar_barra_progresso(static_cast<uint16_t>(percentual_decimos));
     }
     if (quadro_atual_valido &&
-        std::memcmp(quadro_atual, novo_quadro, sizeof(quadro_atual)) == 0) {
+        std::memcmp(quadro_atual, novo_quadro, TAMANHO_QUADRO) == 0) {
         portENTER_CRITICAL(&trava_estado);
         estado.quadros_inalterados++;
         portEXIT_CRITICAL(&trava_estado);
@@ -287,9 +340,10 @@ static esp_err_t exibir_conteudo(const char* const* linhas,
         return ESP_OK;
     }
 
-    const esp_err_t erro = enviar_quadro(copia_estado.endereco_i2c, novo_quadro);
+    const esp_err_t erro = enviar_quadro(copia_estado.endereco_i2c, novo_quadro,
+                                        quadro_atual_valido ? quadro_atual : nullptr);
     if (erro == ESP_OK) {
-        std::memcpy(quadro_atual, novo_quadro, sizeof(quadro_atual));
+        std::memcpy(quadro_atual, novo_quadro, TAMANHO_QUADRO);
         quadro_atual_valido = true;
         portENTER_CRITICAL(&trava_estado);
         estado.quadros_enviados++;
@@ -297,7 +351,13 @@ static esp_err_t exibir_conteudo(const char* const* linhas,
         portEXIT_CRITICAL(&trava_estado);
     } else {
         quadro_atual_valido = false;
-        registrar_resultado(erro);
+        if (erro != ESP_ERR_NOT_FINISHED) {
+            portENTER_CRITICAL(&trava_estado);
+            estado.iniciada = false;
+            estado.presente = false;
+            portEXIT_CRITICAL(&trava_estado);
+            registrar_resultado(erro);
+        }
     }
     xSemaphoreGive(mutex_tela);
     return erro;

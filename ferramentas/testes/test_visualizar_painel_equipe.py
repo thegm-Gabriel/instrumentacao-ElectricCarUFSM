@@ -94,11 +94,53 @@ class SimuladorTests(unittest.TestCase):
         self.assertEqual(antes[36], 1)
         self.sim.comando("ajuste_desenvolvedor", "36\n0\npermissao-ficticia")
         depois = self.sim.consulta(nome, {})["valores"]
-        self.assertEqual(depois, antes[:36] + [0])
+        self.assertEqual(depois, antes[:36] + [0] + antes[37:])
         with self.assertRaises(ValueError):
             self.sim.comando("ajuste_desenvolvedor", "36\n2\npermissao-ficticia")
         self.sim.comando("ajuste_desenvolvedor", "36\n1\npermissao-ficticia")
         self.assertEqual(self.sim.consulta(nome, {})["valores"], antes)
+
+    def test_tempos_do_armamento_automatico(self):
+        consulta = "ajustes_desenvolvedor"
+        comando = "ajuste_desenvolvedor"
+        self.assertEqual(self.sim.consulta(consulta, {})["valores"][37:39], [5000, 15000])
+        with self.assertRaises(ValueError):
+            self.sim.comando(comando, "37\n15000\npermissao-ficticia")
+        self.sim.comando(comando, "38\n20000\npermissao-ficticia")
+        self.sim.comando(comando, "37\n0\npermissao-ficticia")
+        self.assertEqual(self.sim.consulta(consulta, {})["valores"][37:39], [0, 20000])
+
+    def test_perfis_marcha_usam_maior_teto_e_respeitam_velocidade_zero(self):
+        for indice, valor in ((29, 1800), (41, 1200), (42, 2100), (43, 2700), (45, 120)):
+            self.sim.comando("ajuste_desenvolvedor", f"{indice}\n{valor}\npermissao-ficticia")
+        valores = self.sim.consulta("ajustes_desenvolvedor", {})["valores"]
+        self.assertEqual(valores[41:47], [1200, 2100, 2700, 0, 120, 0])
+        def limite():
+            return self.sim.consulta("controle_remoto", {})["teto_velocidade_centesimos_kmh"]
+        for marcha, esperado in ((1, 1800), (2, 2100), (3, 2700)):
+            self.sim.controle["faixa_marcha_fisica"] = marcha
+            self.assertEqual(limite(), esperado)
+        self.sim.comando("ajuste_desenvolvedor", "30\n2\npermissao-ficticia")
+        self.assertEqual(limite(), 2100)
+        self.sim.controle["reversao_solicitada"] = True
+        self.assertEqual(limite(), 1800)
+        self.sim.controle["reversao_solicitada"] = False
+        self.sim.comando("ajuste_desenvolvedor", "29\n0\npermissao-ficticia")
+        self.assertEqual(limite(), 0)
+        for indice, invalido in ((41, 3501), (44, 1001)):
+            with self.assertRaises(ValueError):
+                self.sim.comando("ajuste_desenvolvedor", f"{indice}\n{invalido}\npermissao-ficticia")
+
+    def test_autonomia_com_parametros_e_sem_estimativa(self):
+        self.sim.comando("simulador_telemetria", "0")
+        self.assertIsNone(self.sim.telemetria()["autonomia_decimos_km"])
+        self.sim.comando("ajuste_desenvolvedor", "39\n1000\npermissao-ficticia")
+        self.sim.comando("ajuste_desenvolvedor", "40\n2000\npermissao-ficticia")
+        dados = self.sim.telemetria()
+        self.assertEqual(dados["autonomia_decimos_km"], round(dados["carga_decimos_percentual"] / 2))
+        self.assertEqual(self.sim.consulta("ajustes_desenvolvedor", {})["valores"][39:41], [1000, 2000])
+        with self.assertRaises(ValueError):
+            self.sim.comando("ajuste_desenvolvedor", "40\n100001\npermissao-ficticia")
 
     def test_wifi_preparar_conectar_salvar_excluir(self):
         with self.assertRaises(ValueError):
@@ -227,11 +269,13 @@ class SimuladorTests(unittest.TestCase):
         self.sim.comando("parada_remota", "0")
         self.assertEqual(self.sim.controle["faixa_marcha_solicitada"], 1)
         self.assertEqual(self.sim.consulta("controle_remoto", {})["tensao_dac_mv"], 1000)
+        self.assertEqual(self.sim.consulta("controle_remoto", {})["estado_operacao"], 2)
         self.sim.comando("limite_marcha", "2")
         self.assertEqual(self.sim.controle["faixa_marcha_solicitada"], 2)
         self.sim.comando("parada_remota", "1")
         self.assertEqual(self.sim.controle["faixa_marcha_solicitada"], 0)
         self.assertEqual(self.sim.consulta("controle_remoto", {})["tensao_dac_mv"], 0)
+        self.assertEqual(self.sim.consulta("controle_remoto", {})["estado_operacao"], 0)
         self.advance(35)
         self.assertTrue(self.sim.consulta("controle_remoto", {})["parada_solicitada"])
         self.sim.comando("parada_remota", "0")
@@ -297,7 +341,7 @@ class SimuladorTests(unittest.TestCase):
         self.sim.comando('zona_morta_pedal', '75')
         self.sim.comando('tensao_minima_dac', '850')
         estado = self.sim.consulta('controle_remoto', {})
-        self.assertEqual(estado['formato'], 7)
+        self.assertEqual(estado['formato'], 10)
         self.assertEqual(estado['zona_morta_decimos_percentual'], 75)
         self.assertEqual(estado['tensao_minima_saida_mv'], 850)
         self.assertFalse(estado['atuacao_habilitada'])
@@ -349,12 +393,12 @@ class HttpTests(unittest.TestCase):
         status, dados = self.request("/api/telemetria")
         self.assertEqual(status, 200)
         self.assertTrue(dados["estado_mpu"] & 0x80)
-        self.assertEqual(dados["estado_ina"], 7)
+        self.assertEqual(dados["estado_ina"], 15)
         self.assertIn("ina_temperatura_centesimos_c", dados)
         self.assertIn("ina_energia_mwh", dados)
 
     def test_consultas_do_painel_e_erros_de_entrada(self):
-        for query in ("ping", "versao", "telemetria", "uart", "ota", "saude", "wifi",
+        for query in ("ping", "versao", "telemetria", "consumo_veiculo", "uart", "ota", "saude", "wifi",
                       "sincronizacao", "simulador", "configuracao", "diagnostico_mestre",
                       "satelite_equipe_ping", "satelite_equipe_versao",
                       "satelite_visitantes_ping", "satelite_visitantes_versao",

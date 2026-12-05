@@ -556,28 +556,31 @@ esp_err_t servico_wifi_abrir_sessao(FinalidadeSessaoWifi finalidade, bool* ocupa
     std::array<bool, configuracao::MAXIMO_REDES_WIFI_USUARIO + 2> vistas{};
     for (size_t indice = 0; indice < quantidade; ++indice)
         nomes[indice] = candidatos[indice].ssid;
+    const TickType_t janela_busca = pdMS_TO_TICKS(
+        std::min<uint32_t>(15000, copia.politica.tempo_limite_sessao_ms));
     const esp_err_t resultado_busca = gerenciador_wifi_procurar_redes(
-        nomes.data(), quantidade, vistas.data(), pdMS_TO_TICKS(15000));
+        nomes.data(), quantidade, vistas.data(), janela_busca);
     if (resultado_busca != ESP_OK)
         ESP_LOGW(ETIQUETA, "Varredura indisponível (%s); tentando perfis salvos na ordem normal",
                  esp_err_to_name(resultado_busca));
 
     esp_err_t ultimo_erro = ESP_ERR_NOT_FOUND;
-    bool alguma_vista = false;
-    for (size_t indice = 0; indice < quantidade; ++indice) {
-        if (resultado_busca == ESP_OK && !vistas[indice]) continue;
-        alguma_vista = true;
-        ultimo_erro = aplicar_perfil(candidatos[indice], copia.politica,
-                                    instante_limite);
-        if (ultimo_erro == ESP_OK) {
-            ESP_LOGI(ETIQUETA, "Sessão de rede aberta por '%s'",
-                     candidatos[indice].ssid);
-            return ESP_OK;
+    // Prefere as redes encontradas. Um SSID oculto ou ausente na varredura
+    // ainda pode responder à busca por nome feita na tentativa de conexão.
+    PoliticaConexaoWifi tentativa_direta = copia.politica;
+    tentativa_direta.tentativas_por_rede = 1;
+    for (bool vistas_primeiro : {true, false}) {
+        for (size_t indice = 0; indice < quantidade; ++indice) {
+            if (tempo_monotonico::agora_ms() >= instante_limite) break;
+            if ((resultado_busca != ESP_OK || vistas[indice]) != vistas_primeiro) continue;
+            ultimo_erro = aplicar_perfil(candidatos[indice],
+                vistas_primeiro ? copia.politica : tentativa_direta, instante_limite);
+            if (ultimo_erro == ESP_OK) {
+                ESP_LOGI(ETIQUETA, "Sessão de rede aberta por '%s'", candidatos[indice].ssid);
+                return ESP_OK;
+            }
         }
-        if (tempo_monotonico::agora_ms() >= instante_limite) break;
     }
-    if (resultado_busca == ESP_OK && !alguma_vista)
-        ESP_LOGW(ETIQUETA, "Nenhuma rede Wi-Fi salva/autorizada foi encontrada na varredura");
     const bool aguardar_autorizacao = !copia.automatico && copia.quantidade > 0;
     definir_sessao(false, aguardar_autorizacao);
     const esp_err_t erro_desligar = gerenciador_wifi_desativar(TEMPO_DESLIGAMENTO);
@@ -587,7 +590,7 @@ esp_err_t servico_wifi_abrir_sessao(FinalidadeSessaoWifi finalidade, bool* ocupa
     }
     if (aguardar_autorizacao)
         ESP_LOGW(ETIQUETA, "Redes secundárias salvas aguardam autorização ou conexão automática");
-    ESP_LOGE(ETIQUETA, "Nenhuma rede Wi-Fi autorizada conectou; último erro: %s",
+    ESP_LOGW(ETIQUETA, "Nenhuma rede Wi-Fi autorizada conectou; último erro: %s",
              esp_err_to_name(ultimo_erro));
     return ultimo_erro;
 }

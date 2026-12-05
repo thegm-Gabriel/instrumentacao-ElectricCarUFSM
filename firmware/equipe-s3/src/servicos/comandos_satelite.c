@@ -13,18 +13,21 @@
 #include "freertos/task.h"
 
 #define MAXIMO_TENTATIVAS 3u
+#define SOLICITACAO_URGENTE (UINT32_C(1) << 31)
 #define CAPACIDADES_BASICAS \
     (CAPACIDADE_COMANDO_PING | CAPACIDADE_COMANDO_VERSAO)
 
 typedef struct {
     cabecalho_quadro_comando_t cabecalho;
-    uint8_t carga[COMANDO_TAMANHO_MAXIMO_CARGA];
+    uint8_t carga[ARQUIVO_SD_CARGA_RAPIDA_MAX];
 } resposta_pendente_t;
 
 static const char *TAG = "comandos_satelite";
 static configuracao_servico_comandos_satelite_t configuracao_atual;
 static QueueHandle_t fila_respostas;
+static QueueHandle_t fila_resposta_urgente;
 static SemaphoreHandle_t mutex_solicitacao;
+static SemaphoreHandle_t mutex_solicitacao_urgente;
 static portMUX_TYPE trava = portMUX_INITIALIZER_UNLOCKED;
 static estatisticas_servico_comandos_satelite_t estatisticas;
 static uint32_t ultima_solicitacao_recebida;
@@ -209,12 +212,19 @@ esp_err_t servico_comandos_satelite_iniciar(
     if (fila_respostas != NULL && mutex_solicitacao != NULL) return ESP_OK;
     configuracao_atual = *configuracao;
     fila_respostas = xQueueCreate(4, sizeof(resposta_pendente_t));
+    fila_resposta_urgente = xQueueCreate(1, sizeof(resposta_pendente_t));
     mutex_solicitacao = xSemaphoreCreateMutex();
-    if (fila_respostas == NULL || mutex_solicitacao == NULL) {
+    mutex_solicitacao_urgente = xSemaphoreCreateMutex();
+    if (fila_respostas == NULL || fila_resposta_urgente == NULL ||
+        mutex_solicitacao == NULL || mutex_solicitacao_urgente == NULL) {
         if (fila_respostas != NULL) vQueueDelete(fila_respostas);
+        if (fila_resposta_urgente != NULL) vQueueDelete(fila_resposta_urgente);
         if (mutex_solicitacao != NULL) vSemaphoreDelete(mutex_solicitacao);
+        if (mutex_solicitacao_urgente != NULL) vSemaphoreDelete(mutex_solicitacao_urgente);
         fila_respostas = NULL;
+        fila_resposta_urgente = NULL;
         mutex_solicitacao = NULL;
+        mutex_solicitacao_urgente = NULL;
         return ESP_ERR_NO_MEM;
     }
     ESP_LOGI(TAG, "%s: canal bidirecional de comandos pronto",
@@ -253,7 +263,9 @@ void servico_comandos_satelite_processar_quadro(const uint8_t *quadro,
     if (cabecalho.tamanho_carga != 0)
         memcpy(pendente.carga, quadro + sizeof(cabecalho),
                cabecalho.tamanho_carga);
-    if (xQueueSend(fila_respostas, &pendente, 0) != pdTRUE) {
+    const bool urgente = (cabecalho.solicitacao & SOLICITACAO_URGENTE) != 0;
+    QueueHandle_t fila = urgente ? fila_resposta_urgente : fila_respostas;
+    if (xQueueSend(fila, &pendente, 0) != pdTRUE) {
         registrar_erro(ESP_ERR_TIMEOUT);
         return;
     }
@@ -285,19 +297,30 @@ esp_err_t servico_comandos_satelite_solicitar_detalhado(
         (tamanho_carga != 0 && carga == NULL) || tamanho_resposta == NULL ||
         resultado == NULL || tempo_limite == 0)
         return ESP_ERR_INVALID_ARG;
+    bool urgente = false;
+    if (comando == COMANDO_EXECUTAR_ACAO_MESTRE &&
+        tamanho_carga == sizeof(solicitacao_acao_mestre_t)) {
+        solicitacao_acao_mestre_t acao;
+        memcpy(&acao, carga, sizeof(acao));
+        urgente = acao.acao == ACAO_MESTRE_DEFINIR_PARADA_REMOTA && acao.valor == 1;
+    }
+    // IDs disjuntos deixam a parada esperar sua resposta sem travar atrás de outra operação.
+    QueueHandle_t fila = urgente ? fila_resposta_urgente : fila_respostas;
+    SemaphoreHandle_t mutex = urgente ? mutex_solicitacao_urgente : mutex_solicitacao;
     const int64_t inicio_us = esp_timer_get_time();
     const TickType_t inicio_total = xTaskGetTickCount();
-    if (xSemaphoreTake(mutex_solicitacao, tempo_limite) != pdTRUE) {
+    if (xSemaphoreTake(mutex, tempo_limite) != pdTRUE) {
         atualizar_informacoes_solicitacao(informacoes, 0, 0, inicio_us);
         return ESP_ERR_TIMEOUT;
     }
 
     resposta_pendente_t pendente;
-    while (xQueueReceive(fila_respostas, &pendente, 0) == pdTRUE) {}
+    while (xQueueReceive(fila, &pendente, 0) == pdTRUE) {}
     *tamanho_resposta = 0;
     *resultado = RESPOSTA_COMANDO_TIMEOUT;
-    uint32_t solicitacao = esp_random();
+    uint32_t solicitacao = esp_random() & ~SOLICITACAO_URGENTE;
     if (solicitacao == 0) solicitacao = 1;
+    if (urgente) solicitacao |= SOLICITACAO_URGENTE;
     uint8_t quadro[COMANDO_TAMANHO_MAXIMO_QUADRO];
     const size_t tamanho = protocolo_comandos_montar_quadro(
         quadro, sizeof(quadro), TIPO_QUADRO_COMANDO_SOLICITACAO,
@@ -305,12 +328,13 @@ esp_err_t servico_comandos_satelite_solicitar_detalhado(
         solicitacao, RESPOSTA_COMANDO_OK, carga, tamanho_carga);
     if (tamanho == 0) {
         registrar_erro(ESP_ERR_INVALID_SIZE);
-        xSemaphoreGive(mutex_solicitacao);
+        xSemaphoreGive(mutex);
         atualizar_informacoes_solicitacao(informacoes, solicitacao, 0,
                                           inicio_us);
         return ESP_ERR_INVALID_SIZE;
     }
     esp_err_t erro = ESP_ERR_TIMEOUT;
+    const bool leitura_arquivo = comando == COMANDO_LER_ARQUIVO_SD || comando == COMANDO_LER_ARQUIVO_SD_RAPIDO;
 
     for (unsigned tentativa = 1; tentativa <= MAXIMO_TENTATIVAS; ++tentativa) {
         const TickType_t decorrido_total =
@@ -318,11 +342,13 @@ esp_err_t servico_comandos_satelite_solicitar_detalhado(
         if (decorrido_total >= tempo_limite) break;
         atualizar_informacoes_solicitacao(
             informacoes, solicitacao, (uint8_t)tentativa, inicio_us);
-        ESP_LOGI(TAG, "%s: enviando comando %u ao mestre (tentativa %u/%u)",
+        if (!leitura_arquivo)
+            ESP_LOGI(TAG, "%s: enviando comando %u ao mestre (tentativa %u/%u)",
                  configuracao_atual.nome_satelite, (unsigned)comando,
                  tentativa, MAXIMO_TENTATIVAS);
         erro = configuracao_atual.enviar(quadro, tamanho);
         if (erro != ESP_OK) continue;
+        erro = ESP_ERR_TIMEOUT;
         portENTER_CRITICAL(&trava);
         estatisticas.solicitacoes_enviadas++;
         if (tentativa > 1) estatisticas.repeticoes++;
@@ -339,8 +365,7 @@ esp_err_t servico_comandos_satelite_solicitar_detalhado(
         while (true) {
             const TickType_t decorrido = xTaskGetTickCount() - inicio;
             if (decorrido >= janela_tentativa) break;
-            if (xQueueReceive(fila_respostas, &pendente,
-                              janela_tentativa - decorrido) != pdTRUE) break;
+            if (xQueueReceive(fila, &pendente, janela_tentativa - decorrido) != pdTRUE) break;
             if (pendente.cabecalho.solicitacao != solicitacao ||
                 pendente.cabecalho.comando != comando) continue;
             *resultado = (codigo_resposta_comando_t)pendente.cabecalho.resultado;
@@ -354,10 +379,11 @@ esp_err_t servico_comandos_satelite_solicitar_detalhado(
                 erro = ESP_OK;
             }
             registrar_erro(erro);
-            xSemaphoreGive(mutex_solicitacao);
+            xSemaphoreGive(mutex);
             atualizar_informacoes_solicitacao(
                 informacoes, solicitacao, (uint8_t)tentativa, inicio_us);
-            ESP_LOGI(TAG,
+            if (!leitura_arquivo || *resultado != RESPOSTA_COMANDO_OK)
+                ESP_LOGI(TAG,
                      "%s: resposta do mestre ao comando %u recebida; resultado=%u",
                      configuracao_atual.nome_satelite, (unsigned)comando,
                      (unsigned)*resultado);
@@ -368,7 +394,7 @@ esp_err_t servico_comandos_satelite_solicitar_detalhado(
     estatisticas.timeouts++;
     estatisticas.ultimo_erro = erro;
     portEXIT_CRITICAL(&trava);
-    xSemaphoreGive(mutex_solicitacao);
+    xSemaphoreGive(mutex);
     atualizar_informacoes_solicitacao(
         informacoes, solicitacao, MAXIMO_TENTATIVAS, inicio_us);
     ESP_LOGW(TAG, "%s: mestre não respondeu ao comando %u após %u tentativas",

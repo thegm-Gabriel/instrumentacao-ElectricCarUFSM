@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "nucleo/dados_telemetria_veiculo.h"
+#include "nucleo/destino_enlace.h"
 #include "esp_err.h"
 #include "protocolo_telemetria.h"
 
@@ -40,15 +41,13 @@ using ConsumidorAmostraTelemetria = void (*)(const DadosTelemetriaVeiculo&);
 
 // Prepara a publicação e a recepção de confirmações antes de iniciar o enlace.
 esp_err_t servico_telemetria_iniciar();
+void servico_telemetria_habilitar_enlace();
 // Inicia o ciclo supervisionado após preparar a aquisição e o histórico.
 esp_err_t servico_telemetria_iniciar_publicacao(ConsumidorAmostraTelemetria consumidor);
 EstatisticasTelemetria servico_telemetria_obter_estatisticas();
-// Última amostra entregue ao consumidor local, inclusive se houve rejeição na codificação.
-bool servico_telemetria_obter_ultima_amostra_local(DadosTelemetriaVeiculo& dados);
-// Última amostra aceita para codificação, independentemente da entrega UART.
-DadosTelemetriaVeiculo servico_telemetria_obter_ultima_amostra_validada();
 // Copia o último pacote completo com seus dados, sequência e instante de publicação.
-bool servico_telemetria_obter_ultimo_pacote_validado(pacote_telemetria_t& pacote);
+bool servico_telemetria_obter_ultimo_pacote_validado(DestinoUart destino,
+                                                    pacote_telemetria_t& pacote);
 EstatisticasLinkTelemetria servico_telemetria_obter_estatisticas_link(
     SateliteTelemetria satelite);
 esp_err_t servico_telemetria_receber_confirmacao(
@@ -57,5 +56,5 @@ esp_err_t servico_telemetria_receber_confirmacao(
 // Durante a OTA dos satélites a telemetria continua ativa neste intervalo.
 esp_err_t servico_telemetria_definir_intervalo_durante_ota(uint32_t intervalo_ms);
 uint32_t servico_telemetria_obter_intervalo_durante_ota();
-uint32_t servico_telemetria_obter_intervalo_atual();
-void servico_telemetria_definir_ota_satelite_ativa(bool ativa);
+uint32_t servico_telemetria_obter_intervalo_atual(SateliteTelemetria satelite);
+void servico_telemetria_definir_ota_satelite_ativa(DestinoUart destino, bool ativa);

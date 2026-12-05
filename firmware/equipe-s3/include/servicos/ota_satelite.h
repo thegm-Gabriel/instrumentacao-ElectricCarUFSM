@@ -17,6 +17,7 @@ typedef struct {
     const char *nome_satelite;
     funcao_envio_ota_satelite_t enviar;
     uint32_t tempo_limite_sem_dados_ms;
+    bool iniciar_em_observacao;
 } configuracao_servico_ota_satelite_t;
 
 typedef struct {
@@ -34,7 +35,11 @@ typedef struct {
 esp_err_t servico_ota_satelite_iniciar(
     const configuracao_servico_ota_satelite_t *configuracao);
 esp_err_t servico_ota_satelite_confirmar_firmware_em_execucao(void);
+// Libera novas transferências ao encerrar a janela local de rollback.
+void servico_ota_satelite_encerrar_observacao(void);
 bool servico_ota_satelite_firmware_em_observacao(void);
+void servico_ota_satelite_iniciar_etapa(bool validando, uint32_t duracao_ms);
+uint32_t servico_ota_satelite_estado_boot(void);
 esp_err_t servico_ota_satelite_processar_quadro(const uint8_t *quadro,
                                                 size_t tamanho);
 void servico_ota_satelite_verificar_timeout(void);

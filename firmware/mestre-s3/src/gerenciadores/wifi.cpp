@@ -3,8 +3,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <memory>
-#include <new>
 
 #include "esp_event.h"
 #include "esp_log.h"
@@ -156,8 +154,8 @@ void tratar_evento(void*, esp_event_base_t base, int32_t identificador, void* da
 
 wifi_config_t criar_configuracao(const char* ssid, const char* senha) {
     wifi_config_t parametros{};
-    std::strncpy(reinterpret_cast<char*>(parametros.sta.ssid), ssid,
-                 sizeof(parametros.sta.ssid) - 1);
+    std::memcpy(parametros.sta.ssid, ssid,
+                std::min(sizeof(parametros.sta.ssid), std::strlen(ssid)));
     std::strncpy(reinterpret_cast<char*>(parametros.sta.password), senha,
                  sizeof(parametros.sta.password) - 1);
     parametros.sta.threshold.authmode = senha[0] == '\0' ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
@@ -266,38 +264,25 @@ esp_err_t gerenciador_wifi_procurar_redes(const char* const* ssids,
     bool lista_pendente = false;
     if (erro == ESP_OK) {
         wifi_scan_config_t busca{};
+        uint8_t ssid[33]{};
+        if (quantidade == 1) {
+            std::strncpy(reinterpret_cast<char*>(ssid), ssids[0], sizeof(ssid) - 1);
+            busca.ssid = ssid;
+        }
         busca.show_hidden = true;
         erro = esp_wifi_scan_start(&busca, true);
         lista_pendente = erro == ESP_OK;
     }
     uint16_t total = 0;
     if (erro == ESP_OK) erro = esp_wifi_scan_get_ap_num(&total);
-    if (erro == ESP_OK && total != 0) {
-        constexpr uint16_t CAPACIDADE = 64;
-        auto redes = std::unique_ptr<wifi_ap_record_t[]>(
-            new (std::nothrow) wifi_ap_record_t[CAPACIDADE]{});
-        if (!redes) erro = ESP_ERR_NO_MEM;
-        else {
-            uint16_t lidas = std::min(total, CAPACIDADE);
-            erro = esp_wifi_scan_get_ap_records(&lidas, redes.get());
-            if (erro == ESP_OK) lista_pendente = false;
-            if (erro == ESP_OK && total > CAPACIDADE) erro = ESP_ERR_NOT_SUPPORTED;
-            if (erro == ESP_OK) {
-                bool ocultas = false;
-                for (uint16_t j = 0; j < lidas; ++j)
-                    ocultas |= redes[j].ssid[0] == '\0';
-                for (size_t i = 0; i < quantidade; ++i)
-                    for (uint16_t j = 0; j < lidas; ++j)
-                        if (std::strcmp(ssids[i],
-                                reinterpret_cast<const char*>(redes[j].ssid)) == 0) {
-                            encontradas[i] = true;
-                            break;
-                        }
-                if (ocultas && std::none_of(encontradas, encontradas + quantidade,
-                                           [](bool vista) { return vista; }))
-                    erro = ESP_ERR_NOT_SUPPORTED;
-            }
-        }
+    for (uint16_t j = 0; erro == ESP_OK && j < total; ++j) {
+        wifi_ap_record_t rede{};
+        erro = esp_wifi_scan_get_ap_record(&rede);
+        if (erro != ESP_OK) break;
+        for (size_t i = 0; i < quantidade; ++i)
+            if (std::strcmp(ssids[i], reinterpret_cast<const char*>(rede.ssid)) == 0)
+                encontradas[i] = true;
+        if (std::all_of(encontradas, encontradas + quantidade, [](bool vista) { return vista; })) break;
     }
     if (lista_pendente) {
         const esp_err_t limpeza = esp_wifi_clear_ap_list();
@@ -357,7 +342,9 @@ esp_err_t gerenciador_wifi_iniciar(const char* ssid, const char* senha) {
     }
 
     wifi_config_t parametros = criar_configuracao(ssid, senha);
-    erro = esp_wifi_set_mode(WIFI_MODE_STA);
+    // Os perfis persistentes já pertencem ao serviço Wi-Fi. Aplicar um perfil no rádio só altera a RAM.
+    erro = esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    if (erro == ESP_OK) erro = esp_wifi_set_mode(WIFI_MODE_STA);
     if (erro == ESP_OK) erro = esp_wifi_set_config(WIFI_IF_STA, &parametros);
     if (erro != ESP_OK) {
         definir_erro(erro);

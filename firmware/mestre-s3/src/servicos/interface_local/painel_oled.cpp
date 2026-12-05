@@ -9,18 +9,19 @@
 #include <cstring>
 
 #include "dispositivos/saidas/ssd1306.h"
+#include "servicos/veiculo/aquisicao.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
-#include "nucleo/configuracao/placa.h"
 #include "nucleo/configuracao/interface.h"
 #include "servicos/manutencao/diagnostico.h"
 #include "servicos/manutencao/ota.h"
 #include "servicos/historico/registro_sd.h"
 #include "servicos/interface_local/sinalizacao.h"
-#include "servicos/comunicacao/telemetria_uart.h"
+#include "servicos/veiculo/telemetria_veiculo.h"
+#include "servicos/veiculo/controle.h"
 #include "servicos/comunicacao/wifi_sessoes.h"
 
 namespace {
@@ -392,16 +393,6 @@ int16_t limitar_inteiro(float valor) {
     return static_cast<int16_t>(valor);
 }
 
-const char* nome_marcha(MarchaVeiculo marcha) {
-    switch (marcha) {
-        case MarchaVeiculo::Estacionado: return "P";
-        case MarchaVeiculo::Neutro: return "N";
-        case MarchaVeiculo::Frente: return "D";
-        case MarchaVeiculo::Re: return "R";
-    }
-    return "?";
-}
-
 const char* nome_fase_verificacao_ota(EstadoServicoOta estado) {
     switch (estado) {
         case EstadoServicoOta::Inicializando: return "INICIALIZANDO";
@@ -422,6 +413,7 @@ const char* nome_estado_satelite_curto(EstadoOtaSatelite estado) {
         case EstadoOtaSatelite::Reiniciando: return "RST";
         case EstadoOtaSatelite::Concluido: return "OK";
         case EstadoOtaSatelite::EmObservacao: return "OBS";
+        case EstadoOtaSatelite::Validando: return "VAL";
         case EstadoOtaSatelite::Retornou: return "EXEC";
         case EstadoOtaSatelite::Revertido: return "REV";
         case EstadoOtaSatelite::Cancelado: return "CANC";
@@ -466,16 +458,20 @@ std::size_t montar_pagina_saudavel(LinhasPainel& linhas,
     }
 
     if (pagina == 1) {
-        const DadosTelemetriaVeiculo dados =
-            servico_telemetria_obter_ultima_amostra_validada();
-        const EstatisticasTelemetria telemetria =
-            servico_telemetria_obter_estatisticas();
+        DadosTelemetriaVeiculo dados{};
+        const bool recente = telemetria_veiculo::obter_ultima(dados);
+        const auto faixa = servico_controle_remoto_obter_estado().faixa_marcha_fisica;
+        const char marcha = faixa == FAIXA_MARCHA_L ? 'L' : faixa == FAIXA_MARCHA_M ? 'M' :
+            faixa == FAIXA_MARCHA_H ? 'H' : '-';
         const uint16_t velocidade = converter_decimos(dados.velocidade_kmh, 9999u);
         const uint16_t carga = converter_decimos(dados.carga_percentual, 1000u);
         copiar_linha(linhas[0], "TELEMETRIA");
-        std::snprintf(linhas[2], TAMANHO_LINHA, "VEL: %hu.%hu KM/H",
-                      static_cast<uint16_t>(velocidade / 10u),
-                      static_cast<uint16_t>(velocidade % 10u));
+        if (dados.velocidade_valida)
+            std::snprintf(linhas[2], TAMANHO_LINHA, "VEL: %hu.%hu KM/H",
+                          static_cast<uint16_t>(velocidade / 10u),
+                          static_cast<uint16_t>(velocidade % 10u));
+        else
+            copiar_linha(linhas[2], "VEL: -- KM/H");
         if (dados.simulado || dados.soc_estimado)
             std::snprintf(linhas[3], TAMANHO_LINHA, "BATERIA: %hu.%hu%%",
                           static_cast<uint16_t>(carga / 10u),
@@ -489,8 +485,10 @@ std::size_t montar_pagina_saudavel(LinhasPainel& linhas,
                           dados.tensao_pacote_v, 9999u) % 10u));
         std::snprintf(linhas[5], TAMANHO_LINHA, "POTENCIA: %hd W",
                       limitar_inteiro(dados.potencia_w));
-        std::snprintf(linhas[6], TAMANHO_LINHA, "MARCHA: %.1s  SEQ:%hu",
-                      nome_marcha(dados.marcha), telemetria.ultima_sequencia);
+        if (recente)
+            std::snprintf(linhas[6], TAMANHO_LINHA, "ODO:%.1fKM M:%c", dados.odometro_km, marcha);
+        else
+            std::snprintf(linhas[6], TAMANHO_LINHA, "ODO:-- KM M:%c", marcha);
         copiar_linha(linhas[7], dados.simulado ? "SIMULADA  2/3" : "REAL  2/3");
         return 8;
     }
@@ -790,6 +788,7 @@ std::size_t montar_conteudo(EstadoSinalizacao estado, LinhasPainel& linhas,
 }
 
 void registrar_atualizacao(EstadoSinalizacao estado, esp_err_t erro) {
+    if (erro == ESP_ERR_NOT_FINISHED) return;
     portENTER_CRITICAL(&trava_situacao);
     situacao.ultimo_erro = erro;
     situacao.tela_disponivel = erro == ESP_OK;
@@ -803,13 +802,43 @@ void registrar_atualizacao(EstadoSinalizacao estado, esp_err_t erro) {
 }
 
 void tarefa_painel(void*) {
-    int64_t proxima_tentativa_ms = 0;
+    int64_t proxima_tentativa_ms = tela_ssd1306_obter_estado().iniciada
+        ? 0 : esp_timer_get_time() / 1000 + configuracao::INTERVALO_ERRO_PAINEL_MS;
     MensagemPainelAtiva mensagem_ativa{};
     bool tela_estava_reservada = false;
+    bool estava_pausada = false;
     int64_t inicio_reserva_ms = 0;
     while (true) {
         const int64_t instante_ms = esp_timer_get_time() / 1000;
+        const bool pausada = !servico_aquisicao_sensor_ativo(SensorControlado::Oled);
+        if (pausada != estava_pausada) {
+            estava_pausada = pausada;
+            if (tela_ssd1306_obter_estado().iniciada) {
+                const auto erro = tela_ssd1306_definir_ligada(!pausada);
+                if (erro == ESP_ERR_NOT_FINISHED) {
+                    vTaskDelay(pdMS_TO_TICKS(configuracao::INTERVALO_PAINEL_LOCAL_MS));
+                    continue;
+                }
+                registrar_atualizacao(servico_sinalizacao_obter_situacao().estado, erro);
+            }
+            if (!pausada) proxima_tentativa_ms = instante_ms;
+        }
+        if (pausada) {
+            vTaskDelay(pdMS_TO_TICKS(configuracao::INTERVALO_PAINEL_LOCAL_MS));
+            continue;
+        }
         if (instante_ms >= proxima_tentativa_ms) {
+            if (!tela_ssd1306_obter_estado().iniciada) {
+                const esp_err_t erro = tela_ssd1306_iniciar();
+                if (erro != ESP_OK) {
+                    registrar_atualizacao(servico_sinalizacao_obter_situacao().estado, erro);
+                    if (erro != ESP_ERR_NOT_FINISHED)
+                        proxima_tentativa_ms = esp_timer_get_time() / 1000 +
+                            configuracao::INTERVALO_ERRO_PAINEL_MS;
+                    vTaskDelay(pdMS_TO_TICKS(configuracao::INTERVALO_PAINEL_LOCAL_MS));
+                    continue;
+                }
+            }
             detectar_conclusao_ota();
             const EstadoSinalizacao estado_sistema =
                 servico_sinalizacao_obter_situacao().estado;
@@ -868,7 +897,7 @@ void tarefa_painel(void*) {
                 : tela_ssd1306_exibir_linhas(ponteiros, quantidade);
             registrar_atualizacao(exibir_mensagem ? estado_sistema : estado,
                                    erro);
-            if (erro != ESP_OK) {
+            if (erro != ESP_OK && erro != ESP_ERR_NOT_FINISHED) {
                 ESP_LOGE(ETIQUETA, "Falha ao atualizar a tela: %s; nova tentativa em %lu ms",
                          esp_err_to_name(erro),
                          static_cast<unsigned long>(configuracao::INTERVALO_ERRO_PAINEL_MS));
@@ -888,18 +917,11 @@ esp_err_t servico_painel_local_iniciar() {
     if (ja_iniciado) return ESP_OK;
 
     const esp_err_t erro_tela = tela_ssd1306_iniciar();
-    if (erro_tela != ESP_OK) {
-        portENTER_CRITICAL(&trava_situacao);
-        situacao.ultimo_erro = erro_tela;
-        situacao.tela_disponivel = false;
-        portEXIT_CRITICAL(&trava_situacao);
-        return erro_tela;
-    }
-
     portENTER_CRITICAL(&trava_situacao);
     situacao = {};
     situacao.iniciado = true;
-    situacao.tela_disponivel = true;
+    situacao.tela_disponivel = erro_tela == ESP_OK;
+    situacao.ultimo_erro = erro_tela;
     etapa_inicializacao = {};
     portEXIT_CRITICAL(&trava_situacao);
     fila_mensagens = xQueueCreate(CAPACIDADE_FILA_MENSAGENS,
@@ -920,8 +942,8 @@ esp_err_t servico_painel_local_iniciar() {
         portEXIT_CRITICAL(&trava_situacao);
         return ESP_ERR_NO_MEM;
     }
-    ESP_LOGI(ETIQUETA, "Painel local SSD1306 iniciado");
-    return ESP_OK;
+    ESP_LOGI(ETIQUETA, "Serviço do painel local iniciado");
+    return erro_tela;
 }
 
 esp_err_t servico_painel_local_atualizar_inicializacao(

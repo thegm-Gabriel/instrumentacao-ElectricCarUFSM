@@ -30,14 +30,14 @@ Essas restrições vêm da \href{https://docs.espressif.com/projects/esp-idf/en/
 \begin{tabularx}{\textwidth}{@{}p{3.0cm}p{2.4cm}X@{}}\toprule
 Interface & GPIO do Mestre & Ligação e função\\\midrule
 Pedal Hall & 5 (ADC1) & Entrada calibrada para validar a faixa e calcular o pedido do pedal.\\
-Seletor de marcha e ré & 16, 15, 4 & Entradas ativas em nível baixo para L, H e ré. A tensão do banco vem do INA228.\\
+Seletor de marcha e ré & 7, 6, 4 & Entradas ativas em nível baixo para L, H e ré. A tensão do banco vem do INA228.\\
 Encoder esquerdo & 17 (A), 18 (B) & Entradas de pulsos do lado esquerdo; cada canal recebe pull-up externo a 3,3\,V.\\
 Encoder direito & 8 (A), 9 (B) & Entradas independentes do lado direito, com a mesma referência GND e pull-ups.\\
-I\textsuperscript{2}C & 7 (SDA), 6 (SCL) & Barramento de MPU6050, OLED, INA228 e MCP4725, configurado a 400\,kHz. Confirmar endereços e níveis na montagem.\\
+I\textsuperscript{2}C & 16 (SDA), 15 (SCL) & Barramento de MPU6050, OLED, INA228 e MCP4725, configurado a 100\,kHz. Confirmar endereços e níveis na montagem.\\
 LEDs & 10, 11, 12 & Vermelho, verde e azul. O aviso amarelo combina vermelho e verde.\\
 Buzzer passivo & 38 & Saída de tons por PWM; dimensionar o estágio de acionamento para o buzzer instalado.\\
 UART Visitantes & 19 (TX), 20 (RX) & Canal dedicado ao satélite público; cruzar TX com RX do outro ESP.\\
-UART Equipe & 39 (TX), 40 (RX) & Canal dedicado ao satélite técnico; não unir as duas UARTs.\\
+UART Equipe & 40 (TX), 39 (RX) & Canal dedicado ao satélite técnico; não unir as duas UARTs.\\
 microSD SPI2 & 2 (CLK), 42 (MOSI), 1 (MISO), 41 (CS) & Barramento do cartão. Conferir alimentação, nível lógico e frequência efetiva reportada na montagem.\\
 Modo A/B, ré e relé & 14, 13, 47, 21 & Saídas ativas em alto. O relé usa o contato normalmente aberto.\\\bottomrule
 \end{tabularx}\end{table}
@@ -63,7 +63,7 @@ em que $n_j$ é a contagem acumulada, $P_j$ os pulsos nominais por volta, $i_j$ 
 O PCNT acumula pulsos por hardware e o odômetro lê as duas rodas a cada 20\,ms. A velocidade divulgada usa a média. Para limitar tração, o Mestre usa a roda mais rápida. O percurso da sessão reinicia no boot, enquanto o total é recuperado da NVS. A cada 100\,m acumulados, o odômetro sinaliza a necessidade de persistir. Outra tarefa executa a escrita. Uma interrupção de energia pode perder o trecho que ainda não foi salvo. Para o ensaio, medir circunferência efetiva com o pneu carregado, confirmar a relação de transmissão e comparar ambos os lados com uma referência independente.
 
 \section{MPU6050: aceleração e rotação}
-O MPU6050 reúne um \emph{acelerômetro}, que responde à aceleração e à gravidade, e um \emph{giroscópio}, que mede a velocidade de rotação. Ele conversa com o Mestre por I\textsuperscript{2}C no endereço \texttt{0x68}; SDA vai ao GPIO 7 e SCL ao GPIO 6. A placa do sensor deve ficar rigidamente fixada ao chassi. O firmware foi parametrizado para X vertical positivo para cima e Y longitudinal positivo para frente. Se a montagem girar ou inverter o módulo, é preciso ajustar eixo e sinal em \path{firmware/mestre-s3/include/nucleo/configuracao/veiculo.h} e repetir a calibração.
+O MPU6050 reúne um \emph{acelerômetro}, que responde à aceleração e à gravidade, e um \emph{giroscópio}, que mede a velocidade de rotação. Ele conversa com o Mestre por I\textsuperscript{2}C no endereço \texttt{0x68}; SDA vai ao GPIO 16 e SCL ao GPIO 15. A placa do sensor deve ficar rigidamente fixada ao chassi. O firmware foi parametrizado para X vertical positivo para cima e Y longitudinal positivo para frente. Se a montagem girar ou inverter o módulo, é preciso ajustar eixo e sinal em \path{firmware/mestre-s3/include/nucleo/configuracao/mpu6050.h} e repetir a calibração.
 
 O acelerômetro não distingue sozinho a aceleração do veículo da componente da gravidade produzida por inclinação da placa. O serviço amostra a 10\,Hz, com filtro interno de 5\,Hz, usa o giroscópio para acompanhar mudanças rápidas de orientação e corrige lentamente a estimativa de gravidade quando o movimento permite. Subtrai então a gravidade projetada no eixo longitudinal, filtra ruído e usa dois limiares com confirmação temporal para classificar aceleração, desaceleração ou condição próxima do repouso sem alternar a cada vibração. O valor em \emph{g} é convertido nominalmente por $a_{\mathrm{m/s^2}}=9{,}80665\,a_g$.
 
@@ -81,8 +81,8 @@ O microSD usa SPI2, com CLK, MOSI, MISO e CS nos GPIOs 38, 39, 40 e 41. Ele arma
 \caption{Ligações bidirecionais entre o Mestre e os satélites}\label{tab:uart-fios}
 \begin{tabularx}{\textwidth}{@{}p{2.2cm}X X p{1.8cm}@{}}\toprule
 Enlace & Mestre TX $\to$ satélite RX & Satélite TX $\to$ mestre RX & Referência\\\midrule
-Equipe & GPIO 39 $\to$ GPIO 5 & GPIO 6 $\to$ GPIO 40 & GND comum\\
-Visitantes & GPIO 19 $\to$ GPIO 5 & GPIO 6 $\to$ GPIO 20 & GND comum\\\bottomrule
+Equipe & GPIO 40 $\to$ GPIO 20 & GPIO 21 $\to$ GPIO 39 & GND comum\\
+Visitantes & GPIO 19 $\to$ GPIO 6 & GPIO 5 $\to$ GPIO 20 & GND comum\\\bottomrule
 \end{tabularx}\end{table}
 Cada satélite tem um par TX/RX exclusivo do Mestre. TX transmite e deve chegar ao RX da outra placa; unir TX com TX impede a comunicação. Os três GNDs precisam compartilhar uma referência elétrica para que cada receptor interprete corretamente os níveis dos sinais. \textbf{Não é necessário interligar as linhas de 3,3\,V das três placas}: cada uma pode receber alimentação pelo seu ramo previsto, desde que os sinais e retornos respeitem os limites elétricos. Aterramento comum não significa usar o fio fino da UART como caminho de retorno da corrente de potência.
 
@@ -131,7 +131,7 @@ Na folha de alimentação, C1 de 47\,$\mu$F aparece entre 5 V e GND na saída do
 Posicionar desacoplamentos com trilhas curtas de alimentação e retorno; medir afundamento e ruído nos pinos durante Wi-Fi, escrita SD e acionamentos. Verificar tensão nominal, corrente de ripple, polaridade e ESR (resistência série equivalente) conforme o conversor e o regulador efetivamente usados. Os módulos ESP e sensores podem incluir capacitores próprios; sua presença e valor não devem ser inferidos apenas pelo símbolo do conector. As diretrizes de hardware do ESP32-S3 recomendam desacoplamento local também no domínio de 3,3 V e junto à memória.
 
 \subsection{Barramento \texorpdfstring{I\textsuperscript{2}C}{I2C} e resistores de pull-up}
-I\textsuperscript{2}C usa SDA (dados) e SCL (clock) compartilhados. As saídas são do tipo \emph{dreno aberto}: um dispositivo consegue puxar a linha para zero, mas não a força ativamente para nível alto. Um resistor de \emph{pull-up} em cada linha fornece esse alto quando ninguém a puxa para baixo. No esquema v4, R5 e R6 são de 4,7\,k$\Omega$ para 3,3 V; o firmware configura 400\,kHz no mestre. MPU6050 e OLED compartilham o barramento; o conector J8 reserva SDA/SCL para o módulo associado ao INA228. Endereços diferentes permitem coexistência, mas o endereço efetivo do INA228 depende da montagem de A0/A1 no módulo e ainda deve ser registrado.
+I\textsuperscript{2}C usa SDA (dados) e SCL (clock) compartilhados. As saídas são do tipo \emph{dreno aberto}: um dispositivo consegue puxar a linha para zero, mas não a força ativamente para nível alto. Um resistor de \emph{pull-up} em cada linha fornece esse alto quando ninguém a puxa para baixo. No esquema v4, R5 e R6 são de 4,7\,k$\Omega$ para 3,3 V; o firmware configura 100\,kHz no mestre. MPU6050 e OLED compartilham o barramento; o conector J8 reserva SDA/SCL para o módulo associado ao INA228. Endereços diferentes permitem coexistência, mas o endereço efetivo do INA228 depende da montagem de A0/A1 no módulo e ainda deve ser registrado.
 
 Módulos comerciais frequentemente já trazem resistores de pull-up. Todos os resistores da mesma linha ficam em paralelo:
 \begin{equation}
@@ -140,7 +140,7 @@ Módulos comerciais frequentemente já trazem resistores de pull-up. Todos os re
 \end{equation}
 Duas unidades de 4,7\,k$\Omega$ equivalem a 2,35\,k$\Omega$; quatro equivalem a 1,175\,k$\Omega$; cinco, a 940\,$\Omega$. Resistência excessivamente baixa exige que os dispositivos drenem corrente alta para produzir zero; resistência alta demais, junto à capacitância dos cabos e módulos, faz a borda subir lentamente. A janela admissível depende de $V_{\mathrm{DD}}$, corrente de afundamento, capacitância total e tempo de subida. O limite inferior aproximado é $R_{p,\min}=(V_{\mathrm{DD}}-V_{OL,\max})/I_{OL}$: se o dispositivo suportar 3\,mA com nível baixo máximo de 0,4\,V a 3,3\,V, resulta cerca de 967\,$\Omega$. Cinco resistores de 4,7\,k$\Omega$ em paralelo já ficariam abaixo desse exemplo. Para modo rápido a 400\,kHz, a nota de aplicação da TI dá $t_r \simeq 0{,}8473R_{\mathrm{eq}}C_b$ e limite de subida de 300\,ns. Se $C_b=100$\,pF, o limite superior calculado é cerca de 3,54\,k$\Omega$; 4,7\,k$\Omega$ sozinho pode ser lento, enquanto 2,35\,k$\Omega$ é um candidato. Em $C_b=200$\,pF, o limite superior cai para 1,77\,k$\Omega$. Esses exemplos não substituem medir o barramento real.
 
-Antes de montar todos os módulos, identificar os pull-ups existentes em cada placa, medir a resistência equivalente de SDA e SCL com a alimentação desligada e decidir quais resistores de módulo devem ser removidos ou desconectados. \textbf{Manter ao menos um par de pull-ups a 3,3 V}, mas remover os pares excedentes quando a associação em paralelo sair da janela calculada. Se um módulo puxar SDA/SCL para 5 V, remover seus pull-ups para 5 V ou instalar adaptação de nível apropriada antes de ligar ao ESP32-S3. Confirmar o resultado no osciloscópio, com todos os módulos e cabos, durante transferências a 400\,kHz. Resistores dos encoders são outro circuito e não entram nessa conta.
+Antes de montar todos os módulos, identificar os pull-ups existentes em cada placa, medir a resistência equivalente de SDA e SCL com a alimentação desligada e decidir quais resistores de módulo devem ser removidos ou desconectados. \textbf{Manter ao menos um par de pull-ups a 3,3 V}, mas remover os pares excedentes quando a associação em paralelo sair da janela calculada. Se um módulo puxar SDA/SCL para 5 V, remover seus pull-ups para 5 V ou instalar adaptação de nível apropriada antes de ligar ao ESP32-S3. Confirmar o resultado no osciloscópio, com todos os módulos e cabos, durante transferências a 100\,kHz. Resistores dos encoders são outro circuito e não entram nessa conta.
 
 \subsection{INA228 e shunt de 1 \texorpdfstring{m$\Omega$}{mΩ}}
 O conector J8 da folha de periféricos é denominado INA228 e entradas do motorista; ele traz alimentação indicada como 5 V, GND, SDA/SCL e outros sinais. O firmware mestre contém um driver para o INA228 no endereço I\textsuperscript{2}C \texttt{0x40} e publica grandezas elétricas quando a leitura é válida. O código configura shunt nominal de 1\,m$\Omega$ e corrente máxima de 75\,A. A posição física do shunt, o módulo específico e um ensaio de calibração ainda precisam ser confirmados na montagem. Os parâmetros a seguir descrevem a intenção de projeto e a configuração do software, não uma leitura experimental já comprovada.

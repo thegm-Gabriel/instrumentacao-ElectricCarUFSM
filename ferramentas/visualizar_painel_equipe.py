@@ -25,7 +25,7 @@ GERADOR = carregar_gerador("equipe-s3")
 CAPACIDADES_MESTRE = 16383 | (1 << 14) | (1 << 15) | (1 << 16) | (1 << 17) | (1 << 18) | (1 << 21)
 AJUSTES_INICIAIS = (500, 2500, 650, 200, 50, 1000, 5000, 500, 250, 300, 30, 2, 50, 5000, 20, 5000,
                    1200, 1200, 5000, 5000, 1000, 1000, 600, 600, 1000, 1000, 1000, 1000, 1000, 3000, 3,
-                   4, 11200, 13000, 1000, 65, 1)
+                   4, 11200, 13000, 1000, 65, 1, 5000, 15000, 0, 0, 0, 0, 0, 0, 0, 0)
 LIMITES_AJUSTES = [
     (int(minimo), int(maximo)) for minimo, maximo in re.findall(
         r"CAMPO\(\w+, \w+, \d+, (\d+), (\d+)\)",
@@ -109,7 +109,7 @@ class SimuladorEquipe:
         self.cores_logs = True
         self.fontes_logs = [self.nivel_global_logs] * QUANTIDADE_FONTES_LOG
         self.tarefas_coletadas_em_ms = 0
-        self.controle = dict(formato=7, atuacao_habilitada=False,
+        self.controle = dict(formato=10, atuacao_habilitada=False,
                             partida_concluida=True, armamento_inicial_pendente=True,
                             ota_em_andamento=False,
                             dac_zero_confirmado=True,
@@ -178,6 +178,13 @@ class SimuladorEquipe:
                  taxa_pacotes_centesimos_hz=400, taxa_perda_centesimos_percentual=0,
                  falhas_crc=0, pacotes_validos=int(self.tempo()*4))
         d["percurso_metros"] = max(0, d["percurso_metros"] - self.percurso_base)
+        if not self.simulado:
+            capacidade, consumo = self.ajustes_desenvolvedor[39:41]
+            d["estado_ina"] |= 8
+            d["autonomia_decimos_km"] = (
+                round(capacidade * d["carga_decimos_percentual"] / consumo)
+                if capacidade and consumo else None
+            )
         return d
 
     def diagnostico(self, grupo):
@@ -306,8 +313,14 @@ class SimuladorEquipe:
             c["tensao_pedal_mv"] = 500 + 2 * posicao if c["pedal_disponivel"] else 0
             c["dac_disponivel"] = self.cenario == "normal"
             c["rearme_restante_ms"] = max(0, math.ceil(self._espera_rearme(agora) * 1000))
+            marcha = (min(c["faixa_marcha_fisica"], c["faixa_marcha_maxima"])
+                      if c["armamento_inicial_pendente"] else c["faixa_marcha_solicitada"])
+            referencia = c["velocidade_maxima_centesimos_kmh"]
+            teto_marcha = self.ajustes_desenvolvedor[40 + marcha] if 1 <= marcha <= 3 and not c["reversao_solicitada"] else 0
+            c["teto_velocidade_centesimos_kmh"] = max(referencia, teto_marcha) if referencia else 0
             c["corte_por_rele_solicitado"] = bool(c["armamento_inicial_pendente"] or not c["faixa_marcha_solicitada"] or
                 not c["velocidade_maxima_centesimos_kmh"] or not c["acelerador_maximo_decimos_percentual"])
+            c["estado_operacao"] = 0 if c["parada_solicitada"] else 1 if c["corte_por_rele_solicitado"] else 2
             c["tensao_dac_mv"] = c["tensao_minima_saida_mv"] if c["dac_disponivel"] and not c["corte_por_rele_solicitado"] else 0
             c["dac_zero_confirmado"] = c["dac_disponivel"] and c["tensao_dac_mv"] == 0
             c["modo_a_aterrar_solicitado"] = bool(not c["corte_por_rele_solicitado"] and c["faixa_marcha_solicitada"] == 1)
@@ -323,6 +336,10 @@ class SimuladorEquipe:
                         edicao_permitida=self.controle["armamento_inicial_pendente"] and not self.ota_bloqueia_armamento())
         if nome == "telemetria":
             return self.telemetria()
+        if nome == "consumo_veiculo":
+            dados = self.telemetria()
+            return dict(tempo_mestre_ms=dados["tempo_mestre_ms"], simulado=dados["simulado"],
+                        consumo_medio_wh_km=16.4 if self.tempo() > 10 else None)
         if nome == "uart":
             return dict(recepcoes_ok=int(self.tempo()*4), falhas_crc=0, pacotes_perdidos=0,
                         equipe_online=True, visitantes_online=True)
@@ -392,7 +409,7 @@ class SimuladorEquipe:
         velocidade = telemetria["velocidade_centesimos_kmh"] / 100 if encoders else 0
         return dict(
             versao_formato=1, ativos=self.sensores_ativos, validos=validos, controle_permitido=True,
-            adc_bruto=1270 if adc else 0,
+            adc_bruto=1270 if adc else None,
             acelerometro_bruto=[220, -37, 16384] if mpu else [0, 0, 0],
             giroscopio_bruto=[15, -12, 4] if mpu else [0, 0, 0],
             temperatura_mpu_c=telemetria["temperatura_mpu_centesimos_c"] / 100 if mpu else 0,
@@ -495,6 +512,8 @@ class SimuladorEquipe:
             baterias, vazio, cheio = valores[31:34]
             if vazio >= cheio or baterias * cheio > 65535:
                 raise ValueError("Confira os limites de tensão do banco.")
+            if valores[37] >= valores[38]:
+                raise ValueError("O primeiro aviso deve ocorrer antes do prazo final.")
             self.ajustes_desenvolvedor = valores
             if indice in AJUSTES_CONTROLE:
                 self.controle[AJUSTES_CONTROLE[indice]] = valor

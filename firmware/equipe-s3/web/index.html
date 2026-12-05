@@ -10,6 +10,8 @@
     const root = document.documentElement;
     try {
       if (localStorage.getItem(root.dataset.themeStorage) === 'light') root.dataset.theme = 'light';
+      const fontScale = localStorage.getItem('nexus-equipe-fonte');
+      if (['90', '100', '110', '120'].includes(fontScale)) root.dataset.fontScale = fontScale;
     } catch (_) {
       // O painel também funciona com o armazenamento local bloqueado.
     }
@@ -19,7 +21,7 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="#telemetria" aria-label="NEXUS, abrir telemetria"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40" focusable="false"><path class="nexus-trace" d="M9 30V10l22 20V10"/><path class="nexus-underline" d="M14 30h4m4-20h4"/><circle cx="9" cy="10" r="2.8"/><circle cx="31" cy="10" r="2.8"/><circle cx="20" cy="20" r="2.8"/><circle cx="9" cy="30" r="2.8"/><circle cx="31" cy="30" r="2.8"/></svg></span><span><strong>NEXUS</strong><small>Telemetria e Controle</small></span></a>
+      <a class="brand" href="#telemetria" data-panel-route="telemetria" aria-label="NEXUS, abrir telemetria"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 40 40" focusable="false"><path class="nexus-trace" d="M9 30V10l22 20V10"/><path class="nexus-underline" d="M14 30h4m4-20h4"/><circle cx="9" cy="10" r="2.8"/><circle cx="31" cy="10" r="2.8"/><circle cx="20" cy="20" r="2.8"/><circle cx="9" cy="30" r="2.8"/><circle cx="31" cy="30" r="2.8"/></svg></span><span><strong>NEXUS</strong><small>Carro Elétrico UFSM-CS</small></span></a>
       <div class="tabs">
         <nav class="panel-tab-list" role="tablist" aria-label="Páginas do painel">
           <button id="tab-telemetria" class="tab active" role="tab" data-tab="telemetria" aria-controls="telemetria" aria-selected="true">Telemetria</button>
@@ -37,55 +39,70 @@
       <div class="header-status">
         <button id="health-shortcut" class="system-health message-state" type="button" title="Abrir diagnóstico do Mestre" data-tone="info">
           <span class="health-indicator" aria-hidden="true"></span>
-          <span><small>Saúde do sistema</small><strong id="health-status">Aguardando</strong></span>
+          <span><strong id="health-status">Aguardando</strong></span>
         </button>
-        <a class="header-project" href="#sobre">Carro Elétrico <span>UFSM-CS</span></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Tema claro" aria-pressed="false" title="Ativar tema claro">
-          <span class="theme-icon theme-sun" aria-hidden="true">☀&#xfe0e;</span>
-          <span class="theme-icon theme-moon" aria-hidden="true">☾</span>
-        </button>
+        <button id="display-toggle" class="theme-toggle" type="button" aria-label="Abrir preferências de leitura" aria-haspopup="dialog" aria-controls="display-dialog" title="Preferências de leitura">Aa</button>
       </div>
     </div>
   </header>
   <main class="container">
     <section id="telemetria" class="page active" role="tabpanel" aria-labelledby="tab-telemetria">
-      <div class="page-heading">
+      <header class="page-heading">
         <h1 id="title-telemetria">Telemetria do veículo</h1>
         <div class="command-heading-controls">
+          <span id="data-badge" class="badge muted">Aguardando dados</span>
+          <span id="vehicle-arm-badge" class="badge muted" role="status" aria-live="polite">Estado do carro indisponível</span>
           <div class="telemetry-refresh">
-            <label for="command-refresh-rate">Atualizar dados</label>
+            <label for="command-refresh-rate">Frequência</label>
             <select id="command-refresh-rate" aria-label="Taxa de atualização do painel">
               <option value="1000">1 Hz</option><option value="500">2 Hz</option><option value="333">3 Hz</option><option value="250" selected>4 Hz</option>
             </select>
           </div>
-          <span id="vehicle-arm-badge" class="badge muted" role="status" aria-live="polite">Estado do carro indisponível</span>
-          <span id="data-badge" class="badge muted">Aguardando dados</span>
         </div>
-      </div>
-      <div class="section-heading"><h2>Indicadores principais</h2></div>
-      <div class="metrics">
+      </header>
+      <div class="telemetry-overview">
         <article id="speed-card" class="card speed-card" aria-label="Velocidade e pedais">
-          <span id="speed-peak-label" class="speed-peak-label" aria-live="off"></span>
+          <div class="speed-card-heading">
+            <h2 class="speed-card-title">Velocidade</h2>
+            <span id="speed-peak-label" class="speed-peak-label" aria-live="off"></span>
+          </div>
           <div class="speed-card-body">
           <div class="speed-instrument">
             <svg class="speed-arc" viewBox="0 0 320 176" aria-label="Velocidade em escala de 0 a 30 km/h" role="img"><defs><linearGradient id="speed-gradient" gradientUnits="userSpaceOnUse" x1="39" y1="158" x2="281" y2="158"><stop offset="0%" stop-color="#46dfba"/><stop offset="38%" stop-color="#a9de83"/><stop offset="70%" stop-color="#ffd078"/><stop offset="100%" stop-color="#ff9b72"/></linearGradient></defs><g id="speed-ticks" aria-hidden="true"></g><path class="arc-track" d="M39 158 A121 121 0 0 1 281 158" pathLength="100"/><path id="speed-fill" class="arc-fill" d="M39 158 A121 121 0 0 1 281 158" pathLength="100"/><g id="speed-peak-marker" aria-hidden="true"><line class="peak-mark-halo"/><line class="peak-mark"/></g></svg>
             <div class="speed-readout"><strong id="speed">—</strong><small>km/h</small></div>
             <div class="speed-scale"><span>0</span><span id="speed-scale-max">30</span></div>
           </div>
-          <div class="pedal-meters" aria-label="Acelerador e freio"><div class="pedal-meter"><div class="pedal-title"><span><i class="legend-key throttle-key"></i>Acelerador</span><strong id="throttle-arc-value">—</strong></div><div class="pedal-track"><span id="throttle-fill"></span></div></div><div class="pedal-meter"><div class="pedal-title"><span><i class="legend-key brake-key"></i>Freio</span><strong id="brake-arc-value">—</strong></div><div class="pedal-track"><span id="brake-fill"></span></div></div></div>
+          <div class="speed-driving">
+            <div class="pedal-meters" aria-label="Acelerador e freio"><div class="pedal-meter"><div class="pedal-title"><span><i class="legend-key throttle-key"></i>Acelerador</span><strong id="throttle-arc-value">—</strong></div><div class="pedal-track"><span id="throttle-fill"></span></div></div><div class="pedal-meter"><div class="pedal-title"><span><i class="legend-key brake-key"></i>Freio</span><strong id="brake-arc-value">—</strong></div><div class="pedal-track"><span id="brake-fill"></span></div></div></div>
+          <dl class="speed-context">
+            <div><dt>Marcha</dt><dd class="gear-readout"><span id="gear">—</span><span id="gear-reverse" class="badge good" hidden>Reversão ativada</span></dd></div>
+            <div><dt>Odômetro</dt><dd id="distance">—</dd></div>
+          </dl>
+          </div>
           </div>
         </article>
+        <section class="card metrics telemetry-energy" aria-label="Leituras de energia">
         <article id="soc-card" class="card metric-card metric-soc" data-charge-level="unavailable"><div class="card-label"><span>Estado de carga</span><span id="soc-notice" class="soc-notice" role="status" hidden><span id="soc-notice-icon" aria-hidden="true"></span><span id="soc-notice-label"></span></span></div><div class="metric-value"><strong id="soc">—</strong><span>%</span></div><div class="progress"><span id="soc-bar"></span></div></article>
-        <article id="power-card" class="card metric-card metric-power"><div class="card-label">Potência elétrica</div><span id="power-peak-label" class="meter-peak-label" aria-live="off"></span><div class="metric-value"><strong id="power">—</strong><span id="power-unit">W</span></div><div id="power-rail" class="power-rail" role="img" aria-label="Potência elétrica sem leitura" hidden><div class="power-rail-track" aria-hidden="true"><span id="power-rail-fill" class="power-rail-fill"></span><i id="power-peak-marker" class="power-peak-marker"></i></div></div></article>
-        <article id="current-card" class="card metric-card metric-current"><div class="card-label">Corrente elétrica</div><span id="current-peak-label" class="meter-peak-label" aria-live="off"></span><div class="metric-value"><strong id="current-primary">—</strong></div><div class="current-meter" aria-hidden="true"><span id="current-meter-fill"></span><i id="current-peak-marker" class="meter-peak-marker"></i></div></article>
+        <article id="power-card" class="card metric-card metric-power">
+          <div class="card-label">Potência elétrica</div>
+          <div class="metric-value"><strong id="power">—</strong><span id="power-unit">W</span></div>
+          <div id="power-rail" class="power-rail" role="img" aria-label="Potência elétrica sem leitura" hidden><div class="power-rail-track" aria-hidden="true"><span id="power-rail-fill" class="power-rail-fill"></span><i id="power-peak-marker" class="power-peak-marker"></i></div></div>
+          <span id="power-peak-label" class="meter-peak-label" aria-live="off">Pico</span>
+        </article>
+        <article id="current-card" class="card metric-card metric-current">
+          <div class="card-label">Corrente elétrica</div>
+          <div class="metric-value"><strong id="current-primary">—</strong></div>
+          <div class="current-meter" aria-hidden="true"><span id="current-meter-fill"></span><i id="current-peak-marker" class="meter-peak-marker"></i></div>
+          <span id="current-peak-label" class="meter-peak-label" aria-live="off">Pico</span>
+        </article>
+        </section>
       </div>
-      <div class="quick-strip card"><div><span>Marcha / sentido</span><strong id="gear">Não disponível</strong></div><div><span>Odômetro</span><strong id="distance">Não disponível</strong></div><div><span>Tempo do mestre</span><strong id="master-time">Não disponível</strong></div><div><span>Fonte</span><strong id="source">Não disponível</strong></div></div>
-      <div class="section-heading with-controls"><div><h2>Movimento e energia</h2><span>Histórico coletado neste navegador enquanto a página estiver aberta</span></div><div class="range-picker" aria-label="Intervalo do gráfico"><button class="range active" data-range="30">30 s</button><button class="range" data-range="120">2 min</button><button class="range" data-range="600">10 min</button></div></div>
+      <div class="section-heading with-controls"><div><h2>Movimento e energia</h2><span>Histórico desde que você abriu o painel</span></div><div class="range-picker" role="group" aria-label="Intervalo dos gráficos"><button type="button" class="range active" data-range="30" aria-pressed="true">30 s</button><button type="button" class="range" data-range="120" aria-pressed="false">2 min</button><button type="button" class="range" data-range="600" aria-pressed="false">10 min</button></div></div>
       <div class="chart-grid">
-        <article class="card chart-card motion-chart-card"><div class="card-top"><div><span class="chart-eyebrow">DINÂMICA</span><h3>Movimento</h3></div></div><div class="chart-legend chart-legend-row"><span><i class="legend-key speed-key"></i>Velocidade</span><span><i class="legend-key accel-key"></i>Aceleração</span></div><div class="chart-wrap"><canvas id="motion-chart" aria-label="Histórico de velocidade e aceleração" role="img"></canvas><div id="motion-tip" class="chart-tip" hidden></div></div><p class="chart-footnote"><span class="chart-footnote-label">Escala</span><span>A velocidade começa em 0–30 km/h e a escala se ajusta quando necessário.</span></p></article>
-        <article class="card chart-card electric-chart-card"><div class="card-top"><div><span class="chart-eyebrow">ENERGIA</span><h3>Sistema elétrico</h3></div><div class="chart-signal-pair"><label class="chart-signal-control" for="electric-signal"><span>Esquerda</span><select id="electric-signal" aria-label="Sinal no eixo esquerdo"><option value="power">Potência</option><option value="current">Corrente</option><option value="voltage">Tensão</option><option value="soc">SoC · simulado</option><option value="autonomy">Autonomia · simulada</option><option value="shunt">Tensão no shunt · INA228</option><option value="inaTemp">Temperatura · INA228</option><option value="inaEnergy">Energia acumulada · INA228</option><option value="inaCharge">Carga acumulada · INA228</option></select></label><label class="chart-signal-control" for="electric-signal-2"><span>Direita</span><select id="electric-signal-2" aria-label="Sinal no eixo direito"><option value="current">Corrente</option><option value="power">Potência</option><option value="voltage">Tensão</option><option value="soc">SoC · simulado</option><option value="autonomy">Autonomia · simulada</option><option value="shunt">Tensão no shunt · INA228</option><option value="inaTemp">Temperatura · INA228</option><option value="inaEnergy">Energia acumulada · INA228</option><option value="inaCharge">Carga acumulada · INA228</option></select></label><label class="chart-signal-control" for="electric-signal-3"><span>Curva extra</span><select id="electric-signal-3" aria-label="Terceira grandeza opcional"><option value="none">Nenhuma</option><option value="voltage">Tensão</option><option value="power">Potência</option><option value="current">Corrente</option><option value="soc">SoC · simulado</option><option value="autonomy">Autonomia · simulada</option><option value="shunt">Tensão no shunt · INA228</option><option value="inaTemp">Temperatura · INA228</option><option value="inaEnergy">Energia acumulada · INA228</option><option value="inaCharge">Carga acumulada · INA228</option></select></label></div></div><div class="chart-legend chart-legend-row"><span id="electric-legend-primary"><i class="legend-key electric-primary-key"></i>Potência</span><span id="electric-legend-secondary"><i class="legend-key electric-secondary-key"></i>Corrente</span><span id="electric-legend-tertiary" class="electric-extra-legend" hidden><i class="legend-key electric-tertiary-key"></i><span id="electric-tertiary-label">Curva extra</span></span></div><div class="chart-wrap"><canvas id="electric-chart" aria-label="Histórico do sistema elétrico" role="img"></canvas><div id="electric-tip" class="chart-tip" hidden></div></div><p class="chart-footnote"><span class="chart-footnote-label">Eixos</span><span id="electric-caption">À esquerda, potência (W); à direita, corrente (A).</span></p></article>
+        <article class="card chart-card motion-chart-card"><div class="card-top"><div><h3>Movimento</h3></div></div><div class="chart-legend chart-legend-row"><span><i class="legend-key speed-key"></i>Velocidade</span><span><i class="legend-key accel-key"></i>Aceleração</span></div><div class="chart-wrap"><canvas id="motion-chart" aria-label="Histórico de velocidade e aceleração" role="img"></canvas><div id="motion-tip" class="chart-tip" hidden></div></div><p class="chart-footnote"><span class="chart-footnote-label">Escala</span><span>A velocidade começa em 0–30 km/h e a escala se ajusta quando necessário.</span></p></article>
+        <article class="card chart-card electric-chart-card"><div class="card-top"><div><h3>Sistema elétrico</h3></div><div class="chart-signal-pair"><label class="chart-signal-control" for="electric-signal"><span>Esquerda</span><select id="electric-signal" aria-label="Sinal no eixo esquerdo"><option value="power">Potência</option><option value="current">Corrente</option><option value="voltage">Tensão</option><option value="soc">SoC · simulado</option><option value="autonomy">Autonomia estimada</option><option value="shunt">Tensão no shunt · INA228</option><option value="inaTemp">Temperatura · INA228</option><option value="inaEnergy">Energia acumulada · INA228</option><option value="inaCharge">Carga acumulada · INA228</option></select></label><label class="chart-signal-control" for="electric-signal-2"><span>Direita</span><select id="electric-signal-2" aria-label="Sinal no eixo direito"><option value="current">Corrente</option><option value="power">Potência</option><option value="voltage">Tensão</option><option value="soc">SoC · simulado</option><option value="autonomy">Autonomia estimada</option><option value="shunt">Tensão no shunt · INA228</option><option value="inaTemp">Temperatura · INA228</option><option value="inaEnergy">Energia acumulada · INA228</option><option value="inaCharge">Carga acumulada · INA228</option></select></label><label class="chart-signal-control" for="electric-signal-3"><span>Curva extra</span><select id="electric-signal-3" aria-label="Terceira grandeza opcional"><option value="none">Nenhuma</option><option value="voltage">Tensão</option><option value="power">Potência</option><option value="current">Corrente</option><option value="soc">SoC · simulado</option><option value="autonomy">Autonomia estimada</option><option value="shunt">Tensão no shunt · INA228</option><option value="inaTemp">Temperatura · INA228</option><option value="inaEnergy">Energia acumulada · INA228</option><option value="inaCharge">Carga acumulada · INA228</option></select></label></div></div><div class="chart-legend chart-legend-row"><span id="electric-legend-primary"><i class="legend-key electric-primary-key"></i>Potência</span><span id="electric-legend-secondary"><i class="legend-key electric-secondary-key"></i>Corrente</span><span id="electric-legend-tertiary" class="electric-extra-legend" hidden><i class="legend-key electric-tertiary-key"></i><span id="electric-tertiary-label">Curva extra</span></span></div><div class="chart-wrap"><canvas id="electric-chart" aria-label="Histórico do sistema elétrico" role="img"></canvas><div id="electric-tip" class="chart-tip" hidden></div></div><p class="chart-footnote"><span class="chart-footnote-label">Eixos</span><span id="electric-caption">À esquerda, potência (W); à direita, corrente (A).</span></p></article>
       </div>
-      <div class="section-heading"><h2>Detalhes do veículo</h2></div>
+      <div class="section-heading with-controls"><h2>Detalhes do veículo</h2><a class="panel-link" href="#comandos/sensores" data-panel-route="comandos/sensores">Ver diagnóstico dos sensores</a></div>
       <div class="detail-grid telemetry-details">
         <article class="card detail-card battery-detail" aria-labelledby="battery-detail-title">
           <div class="card-top"><h3 id="battery-detail-title">Bateria e consumo</h3></div>
@@ -94,22 +111,12 @@
             <div><dt>Corrente</dt><dd id="current">Não disponível</dd></div>
             <div><dt>Potência instantânea</dt><dd id="power-detail">Não disponível</dd></div>
             <div><dt>Estado de carga</dt><dd id="soc-detail">Não disponível</dd></div>
-            <div><dt>Consumo médio <small>calculado</small></dt><dd id="consumption">Não disponível</dd></div>
+            <div><dt>Consumo médio <small>no percurso</small></dt><dd id="consumption">Não disponível</dd></div>
             <div><dt>Autonomia estimada</dt><dd id="range-estimate">Não disponível</dd></div>
           </dl>
         </article>
         <article class="card detail-card operation-detail" aria-labelledby="operation-detail-title">
           <div class="card-top"><h3 id="operation-detail-title">Operação e sensores</h3></div>
-          <div class="bars operation-pedals">
-            <div>
-              <div class="bar-label"><span>Acelerador</span><b id="throttle">Não disponível</b></div>
-              <div class="progress"><span id="throttle-bar"></span></div>
-            </div>
-            <div>
-              <div class="bar-label"><span>Freio</span><b id="brake">Não disponível</b></div>
-              <div class="progress red"><span id="brake-bar"></span></div>
-            </div>
-          </div>
           <div class="sensor-readings">
             <section class="sensor-group" aria-labelledby="mpu-detail-title">
               <div class="sensor-group-head"><h4 id="mpu-detail-title">Movimento <small>MPU6050</small></h4></div>
@@ -139,7 +146,7 @@
       <div class="connection-strip"><article class="card connection-count equipo-count"><div><span>Dispositivos na rede da Equipe</span><strong id="equipe-client-count">—</strong></div><button type="button" class="connection-link" data-open-clients="equipe">Gerenciar conexões</button></article><article class="card connection-count visitor-count"><div><span>Dispositivos na rede de Visitantes</span><strong id="visitantes-client-count">—</strong></div><button type="button" class="connection-link" data-open-clients="visitantes">Gerenciar conexões</button></article></div>
       <div class="detail-grid lower-grid">
         <article class="card detail-card"><div class="card-top"><h3>Qualidade da telemetria</h3><span id="link-badge" class="badge muted">Não disponível</span></div><dl><div><dt>Taxa de pacotes</dt><dd id="packet-rate">Não disponível</dd></div><div><dt>Idade da amostra</dt><dd id="sample-age">Não disponível</dd></div><div><dt>Perda estimada</dt><dd id="packet-loss">Não disponível</dd></div><div><dt>Falhas CRC</dt><dd id="crc-fails">Não disponível</dd></div></dl></article>
-        <article class="card detail-card"><div class="card-top"><h3>Sessão e eventos</h3><button id="export-csv" class="button secondary" disabled>Exportar CSV</button></div><p class="context-note">Exportação das amostras recebidas nesta página. Gravação e sessões anteriores não são expostas pela API atual.</p><ol id="events" class="events"><li>Aguardando a primeira leitura.</li></ol></article>
+        <article class="card detail-card"><div class="card-top"><h3>Sessão e eventos</h3><button id="export-csv" class="button secondary" disabled>Exportar CSV</button></div><p class="context-note">O CSV reúne as amostras recebidas desde que você abriu o painel.</p><ol id="events" class="events"><li>Aguardando a primeira leitura.</li></ol></article>
       </div>
     </section>
     <section id="mestre" class="page device-page" role="tabpanel" aria-labelledby="tab-mestre">
@@ -151,395 +158,594 @@
       <div id="equipe-content"></div>
     </section>
     <section id="comandos" class="page" role="tabpanel" aria-labelledby="tab-comandos">
-      <div class="page-heading">
+      <header class="page-heading">
         <h1 id="title-comandos">Comandos</h1>
-        <span id="master-command-status" class="badge muted">Aguardando mestre</span>
-      </div>
-      <nav class="command-jump" aria-label="Grupos de comandos">
-        <button type="button" data-scroll-to="command-diagnostics">Diagnóstico</button>
-        <button type="button" data-scroll-to="command-networks">Rede</button>
-        <button type="button" data-scroll-to="command-operations">Operação</button>
-        <button type="button" data-scroll-to="command-developer">Desenvolvedor</button>
-        <button type="button" data-scroll-to="command-activity">Atividade</button>
-      </nav>
+        <button id="command-menu-toggle" type="button" aria-expanded="false" aria-haspopup="dialog" aria-controls="command-drawer">
+          <span class="command-menu-icon" aria-hidden="true"></span> Áreas
+        </button>
+        <span id="master-command-status" class="badge muted" role="status" hidden></span>
+      </header>
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
 
-      <div id="command-center" class="command-grid">
-        <section id="command-diagnostics" class="command-task" aria-labelledby="command-diagnostics-title">
-          <h2 id="command-diagnostics-title">Diagnóstico</h2>
-          <details id="master-queries" class="card command-card">
-            <summary>Consultas <span>Estado e enlaces</span></summary>
-            <div class="command-body">
-              <div class="command-inline">
-                <label>Consulta
-                  <select id="master-query">
-                    <option value="ping">Conexão com o mestre</option>
-                    <option value="versao">Firmware</option>
-                    <option value="saude">Saúde</option>
-                    <option value="telemetria">Telemetria resumida</option>
-                    <option value="uart">Estado UART</option>
-                    <option value="ota">Estado OTA</option>
-                    <option value="sincronizacao">Sincronização com Google</option>
-                    <option value="simulador">Fonte da telemetria</option>
-                    <option value="wifi">Estado Wi-Fi</option>
-                    <option value="diagnostico_mestre">Diagnóstico do mestre</option>
-                    <option value="configuracao">Configuração</option>
-                    <option value="satelite_equipe_ping">Conexão com Equipe</option>
-                    <option value="satelite_equipe_versao">Firmware da Equipe</option>
-                    <option value="satelite_visitantes_ping">Conexão com Visitantes</option>
-                    <option value="satelite_visitantes_versao">Firmware de Visitantes</option>
-                  </select>
-                </label>
-                <button id="run-master-query" type="button" class="button secondary">Consultar</button>
-              </div>
-              <div id="master-query-result" class="command-result">
-                <p id="master-query-status" role="status">Nenhuma consulta.</p>
-                <dl id="master-query-fields" class="query-fields" hidden></dl>
-                <details id="master-query-raw" class="query-raw" hidden>
-                  <summary>Resposta completa (JSON)</summary>
-                  <pre id="master-query-json"></pre>
-                </details>
+      <div class="command-workspace">
+        <aside class="command-sidebar">
+          <nav id="command-nav" aria-label="Áreas de comandos">
+            <div class="command-nav-group"><h2>Diagnóstico</h2>
+              <a data-command-link="consultas" href="#comandos/consultas" aria-current="page">Consultas</a>
+              <a data-command-link="sensores" href="#comandos/sensores">Sensores e dispositivos</a>
+              <a data-command-link="tarefas" href="#comandos/tarefas">Tarefas do Mestre</a>
+              <a data-command-link="fonte" href="#comandos/fonte">Fonte da telemetria</a>
+            </div>
+            <div class="command-nav-group"><h2>Rede</h2>
+              <a data-command-link="wifi" href="#comandos/wifi">Wi-Fi do Mestre</a>
+              <a data-command-link="redes-locais" href="#comandos/redes-locais">Redes locais</a>
+            </div>
+            <div class="command-nav-group"><h2>Operação</h2>
+              <a data-command-link="ensaios" href="#comandos/ensaios">Ensaios do veículo</a>
+              <a data-command-link="sincronizacao" href="#comandos/sincronizacao">Sincronização com Google</a>
+              <a data-command-link="ota" href="#comandos/ota">Atualização OTA</a>
+            </div>
+            <div class="command-nav-group"><h2>Configuração</h2>
+              <a data-command-link="ajustes" href="#comandos/ajustes">Ajustes dos dispositivos</a>
+              <a data-command-link="arquivos" href="#comandos/arquivos">Arquivos do cartão SD</a>
+              <a data-command-link="confirmacoes" href="#comandos/confirmacoes">Confirmações do painel</a>
+            </div>
+            <div class="command-nav-group"><h2>Atividade</h2>
+              <a data-command-link="atividade" href="#comandos/atividade">Histórico de ações</a>
+            </div>
+          </nav>
+        </aside>
+        <div id="command-center" class="command-workspace-content">
+          <section class="command-view" data-command-view="consultas" aria-labelledby="command-view-consultas">
+            <header class="command-view-heading">
+              <h2 id="command-view-consultas" tabindex="-1">Consultas</h2>
+              <p>Selecione uma consulta para verificar o estado do Mestre ou dos satélites.</p>
+            </header>
+            <div id="master-queries" class="card command-card">
+              <div class="command-body">
+                <div class="command-inline">
+                  <label>Consulta
+                    <select id="master-query">
+                      <option value="ping">Conexão com o Mestre</option>
+                      <option value="versao">Firmware</option>
+                      <option value="saude">Saúde</option>
+                      <option value="telemetria">Telemetria resumida</option>
+                      <option value="uart">Estado UART</option>
+                      <option value="ota">Estado OTA</option>
+                      <option value="sincronizacao">Sincronização com Google</option>
+                      <option value="simulador">Fonte da telemetria</option>
+                      <option value="wifi">Estado Wi-Fi</option>
+                      <option value="diagnostico_mestre">Diagnóstico do Mestre</option>
+                      <option value="configuracao">Configuração</option>
+                      <option value="satelite_equipe_ping">Conexão com Equipe</option>
+                      <option value="satelite_equipe_versao">Firmware da Equipe</option>
+                      <option value="satelite_visitantes_ping">Conexão com Visitantes</option>
+                      <option value="satelite_visitantes_versao">Firmware de Visitantes</option>
+                    </select>
+                  </label>
+                  <button id="run-master-query" type="button" class="button">Consultar</button>
+                </div>
+                <div id="master-query-result" class="command-result">
+                  <p id="master-query-status" role="status">O resultado da consulta aparece aqui.</p>
+                  <dl id="master-query-fields" class="query-fields" hidden></dl>
+                  <details id="master-query-raw" class="query-raw" hidden>
+                    <summary>Resposta completa (JSON)</summary>
+                    <pre id="master-query-json"></pre>
+                  </details>
+                </div>
               </div>
             </div>
-          </details>
-          <details id="sensor-command" class="card command-card sensor-command-card">
-            <summary>Sensores <span>Aquisição e diagnóstico</span></summary>
-            <div class="command-body">
-              <p id="sensor-status" class="command-field-status" role="status">Aguardando consulta.</p>
-              <p id="sensor-encoder-warning" class="message-state" data-tone="warning" role="status" hidden></p>
-              <ul id="sensor-list" class="sensor-list">
-                <li class="sensor-card">
-                  <dl class="sensor-facts" aria-label="Seletores do veículo">
-                    <div><dt>Marcha selecionada</dt><dd id="sensor-gear-selected">Não disponível</dd></div>
-                    <div><dt>Sentido selecionado</dt><dd id="sensor-direction-selected">Não disponível</dd></div>
-                    <div><dt>Comando de ré</dt><dd id="sensor-reverse-command">Não disponível</dd></div>
+          </section>
+          <section class="command-view" data-command-view="sensores" aria-labelledby="command-view-sensores" hidden>
+            <header class="command-view-heading sensor-view-heading">
+              <div>
+                <h2 id="command-view-sensores" tabindex="-1">Sensores e dispositivos</h2>
+                <p id="sensor-status" role="status">Aguardando consulta.</p>
+              </div>
+              <button id="refresh-sensors" type="button" class="button secondary" disabled>Atualizar leituras</button>
+            </header>
+            <div id="sensor-command" class="card command-card">
+              <div class="command-body">
+                <p id="sensor-encoder-warning" class="message-state" data-tone="warning" role="status" hidden></p>
+                <section class="sensor-vehicle" aria-label="Comandos do veículo">
+                  <dl class="sensor-readouts">
+                    <div><dt>Marcha selecionada</dt><dd id="sensor-gear-selected" class="is-unavailable">Sem leitura</dd></div>
+                    <div><dt>Ré na chave</dt><dd id="sensor-reverse-selected" class="is-unavailable" role="status">Sem leitura</dd></div>
+                    <div><dt>Tensão do pedal</dt><dd id="sensor-pedal-voltage" class="is-unavailable">Sem leitura</dd></div>
+                    <div><dt>Referência do DAC</dt><dd id="sensor-dac-reference" class="is-unavailable">Sem leitura</dd></div>
                   </dl>
-                </li>
-                <li class="sensor-card">
-                  <details>
-                    <summary>
-                      <span><strong>Acelerador</strong><small id="sensor-throttle-glance">ADC do pedal · MCP4725</small></span>
-                      <span id="sensor-throttle-state" class="badge muted">Aguardando</span>
-                    </summary>
+                  <details id="sensor-throttle-details" class="sensor-disclosure">
+                    <summary><span>Detalhes do acelerador</span><span id="sensor-throttle-state" class="badge muted">Aguardando</span></summary>
                     <dl class="sensor-facts">
-                      <div><dt>ADC do pedal · GPIO5</dt><dd id="sensor-pedal-voltage">Não disponível</dd></div>
                       <div><dt>Posição do pedal</dt><dd id="sensor-pedal-position">Não disponível</dd></div>
                       <div><dt>Acelerador permitido</dt><dd id="sensor-pedal-allowed">Não disponível</dd></div>
                       <div><dt>MCP4725 · I²C</dt><dd id="sensor-dac-state">Não disponível</dd></div>
-                      <div><dt>Última referência enviada</dt><dd id="sensor-dac-reference">Não disponível</dd></div>
                       <div><dt>Escrita de 0 V confirmada</dt><dd id="sensor-dac-zero">Não disponível</dd></div>
                     </dl>
                   </details>
-                </li>
-              </ul>
-              <details id="sensor-bus" class="sensor-bus">
-                <summary>Barramento I²C <span id="sensor-i2c">Aguardando consulta</span></summary>
-                <dl id="sensor-i2c-facts" class="sensor-facts" hidden></dl>
-              </details>
-              <div class="wifi-step-actions">
-                <button id="refresh-sensors" type="button" class="button secondary" disabled>Atualizar</button>
-                <button type="button" class="button secondary" data-master-action="sensor_estado" data-sensor-id="255" data-sensor-value="0" data-cap="16384" disabled>Pausar todos</button>
-                <button type="button" class="button secondary" data-master-action="sensor_estado" data-sensor-id="255" data-sensor-value="1" data-cap="16384" disabled>Retomar todos</button>
-              </div>
-            </div>
-          </details>
-          <details id="master-tasks" class="card command-card">
-            <summary>Tarefas do mestre <span>CPU, pilha e estado</span></summary>
-            <div class="command-body">
-              <p id="master-task-status" class="command-field-status" role="status">Aguardando consulta.</p>
-              <ul id="master-task-list" class="sensor-rows"></ul>
-              <div class="wifi-step-actions">
-                <button id="master-task-first" type="button" class="button secondary">Atualizar</button>
-                <button id="master-task-previous" type="button" class="button secondary" disabled>Anterior</button>
-                <button id="master-task-next" type="button" class="button secondary" disabled>Próxima</button>
-              </div>
-            </div>
-          </details>
-          <article id="simulator-card" class="card simulator-card" aria-labelledby="simulator-title">
-            <div class="sync-head">
-              <h3 id="simulator-title">Fonte da telemetria</h3>
-              <span id="simulator-badge" class="badge muted">Aguardando consulta</span>
-            </div>
-            <p id="simulator-state" class="sync-summary">Fonte indisponível.</p>
-            <div class="simulator-control">
-              <div class="simulator-sources" role="group" aria-label="Fonte da telemetria">
-                <button type="button" class="button secondary" data-master-action="simulador_telemetria" data-source-value="0" data-cap="4096" aria-pressed="false" disabled>Sensores reais</button>
-                <button type="button" class="button secondary" data-master-action="simulador_telemetria" data-source-value="1" data-cap="4096" aria-pressed="false" disabled>Telemetria simulada</button>
-              </div>
-              <button id="refresh-simulator-state" type="button" class="button secondary">Atualizar</button>
-            </div>
-            <p id="simulator-checked" class="command-live-meta">Sem consulta.</p>
-          </article>
-        </section>
-
-        <section id="command-networks" class="command-task" aria-labelledby="command-networks-title">
-          <h2 id="command-networks-title">Rede</h2>
-          <details id="wifi-master" class="card command-card wifi-master-card">
-            <summary>Wi-Fi do mestre <span>OTA e Google</span></summary>
-            <div class="command-body">
-              <div class="wifi-state-row">
-                <div id="wifi-command-state" class="command-result">Aguardando mestre.</div>
-                <button id="refresh-wifi-state" type="button" class="button secondary">Atualizar</button>
-              </div>
-              <details class="wifi-admin-disclosure">
-                <summary>Permissão administrativa</summary>
-                <div class="wifi-admin">
-                  <label for="wifi-permission">Senha de permissão</label>
-                  <input id="wifi-permission" type="password" autocomplete="off">
-                </div>
-              </details>
-              <p id="wifi-form-error" class="wifi-form-error" role="alert" hidden></p>
-              <div class="wifi-flow-grid">
-                <section class="wifi-step">
-                  <div class="wifi-step-heading"><h3>Nova rede</h3></div>
-                  <div class="wifi-field-grid">
-                    <label>Nome (SSID)<input id="wifi-ssid" type="text" maxlength="32" autocomplete="off"></label>
-                    <label>Senha<input id="wifi-password" type="password" maxlength="63" autocomplete="new-password" placeholder="Vazia para rede aberta"></label>
-                  </div>
-                  <label class="check-field"><input id="wifi-save" type="checkbox"> Salvar após o teste</label>
-                  <div class="wifi-step-actions">
-                    <button type="button" class="button secondary" data-master-action="wifi_test" data-cap="512">Testar conexão</button>
-                  </div>
-                  <p class="command-note">O rádio desliga ao concluir o teste.</p>
                 </section>
-                <section class="wifi-step">
-                  <div class="wifi-step-heading"><h3>Redes salvas</h3></div>
-                  <label>Rede salva
-                    <select id="wifi-saved"><option value="">Aguardando lista</option></select>
-                  </label>
-                  <div class="wifi-step-actions">
-                    <button type="button" class="button secondary" data-master-action="wifi_conectar_salva" data-cap="512">Conectar</button>
-                    <button type="button" class="button danger" data-master-action="wifi_excluir_salva" data-cap="512">Excluir</button>
-                  </div>
+                <section class="sensor-inventory" aria-labelledby="sensor-inventory-title">
+                  <h3 id="sensor-inventory-title">Leituras do Mestre</h3>
+                  <div class="sensor-columns" aria-hidden="true"><span>Dispositivo</span><span>Leitura</span><span>Estado</span></div>
+                  <ul id="sensor-list" aria-label="Sensores conectados"></ul>
                 </section>
-                <section class="wifi-step">
-                  <div class="wifi-step-heading">
-                    <div><h3>Rede principal</h3><p id="wifi-primary-current">Aguardando mestre.</p></div>
-                  </div>
-                  <label>Origem
-                    <select id="wifi-primary-source">
-                      <option value="new">Nova rede</option>
-                      <option value="saved">Rede salva</option>
-                    </select>
-                  </label>
-                  <p id="wifi-primary-help" class="wifi-step-description">Preencha os dados em Nova rede.</p>
-                  <div class="wifi-step-actions">
-                    <button type="button" class="button danger" data-master-action="wifi_primary" data-cap="512">Definir principal</button>
-                    <button type="button" class="button secondary" data-master-action="wifi_restaurar_principal" data-cap="512">Restaurar principal</button>
-                  </div>
-                </section>
-                <section class="wifi-step">
-                  <div class="wifi-step-heading"><h3>Política de conexão</h3></div>
-                  <div class="wifi-auto-row">
-                    <label>Conexão automática
-                      <select id="wifi-auto"><option value="1">Autorizada</option><option value="0">Desativada</option></select>
-                    </label>
-                    <button type="button" class="button secondary" data-master-action="wifi_automatico" data-cap="512">Aplicar modo</button>
-                  </div>
-                  <details class="wifi-advanced">
-                    <summary>Tentativas e tempos</summary>
-                    <div class="wifi-field-grid">
-                      <label>Tentativas por rede<input id="wifi-attempts" type="number" min="1" max="10" step="1"></label>
-                      <label>Tempo por tentativa (s)<input id="wifi-attempt-time" type="number" min="2" max="30" step="0.1"></label>
-                      <label>Entre tentativas (s)<input id="wifi-retry-interval" type="number" min="0.1" max="5" step="0.1"></label>
-                      <label>Limite da sessão (s)<input id="wifi-session-limit" type="number" min="5" max="180" step="0.1"></label>
+                <div class="sensor-tools">
+                  <details id="sensor-bus" class="sensor-disclosure">
+                    <summary><span>Barramento I²C</span><span id="sensor-i2c">Aguardando consulta</span></summary>
+                    <dl id="sensor-i2c-facts" class="sensor-facts" hidden></dl>
+                  </details>
+                  <details id="sensor-controls" class="sensor-disclosure">
+                    <summary>Controle dos sensores</summary>
+                    <label id="sensor-permission-fields" hidden>Senha para alterar pedal, encoders ou todos<input id="sensor-permission" type="password" autocomplete="off"></label>
+                    <div class="sensor-control-actions">
+                      <button type="button" class="button secondary" data-master-action="sensor_estado" data-sensor-id="255" data-sensor-value="0" data-cap="16384" disabled>Pausar todos</button>
+                      <button type="button" class="button secondary" data-master-action="sensor_estado" data-sensor-id="255" data-sensor-value="1" data-cap="16384" disabled>Retomar todos</button>
                     </div>
-                    <div id="wifi-policy-actions" class="wifi-step-actions">
-                      <button type="button" class="button secondary" data-master-action="wifi_politica" data-cap="512">Salvar política</button>
-                      <button type="button" class="button secondary" data-master-action="wifi_restaurar_politica" data-cap="32768" disabled>Restaurar padrão</button>
+                  </details>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="command-view" data-command-view="tarefas" aria-labelledby="command-view-tarefas" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-tarefas" tabindex="-1">Tarefas do Mestre</h2>
+              <p>Acompanhe uso de CPU, pilha e estado das tarefas do firmware.</p>
+            </header>
+            <div id="master-tasks" class="card command-card">
+              <div class="command-body">
+                <div class="task-list-toolbar">
+                  <p id="master-task-status" class="command-field-status" role="status">Aguardando consulta.</p>
+                  <button id="master-task-first" type="button" class="button secondary">Atualizar</button>
+                </div>
+                <div class="task-list-head" aria-hidden="true" hidden>
+                  <span>Tarefa</span><span>Estado</span><span>CPU</span><span>Pilha livre / reservada</span>
+                </div>
+                <ul id="master-task-list" class="task-list"></ul>
+                <div class="wifi-step-actions task-list-pages" aria-label="Páginas de tarefas">
+                  <button id="master-task-previous" type="button" class="button secondary" disabled>Anterior</button>
+                  <button id="master-task-next" type="button" class="button secondary" disabled>Próxima</button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="command-view" data-command-view="fonte" aria-labelledby="command-view-fonte" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-fonte" tabindex="-1">Fonte da telemetria</h2>
+              <p>Selecione entre sensores reais e telemetria simulada.</p>
+            </header>
+            <article id="simulator-card" class="card simulator-card" aria-labelledby="simulator-title">
+              <div class="sync-head">
+                <h3 id="simulator-title" class="command-repeated-title">Fonte da telemetria</h3>
+                <span id="simulator-badge" class="badge muted">Aguardando consulta</span>
+              </div>
+              <p id="simulator-state" class="sync-summary">Fonte indisponível.</p>
+              <div class="simulator-control">
+                <div class="simulator-sources" role="group" aria-label="Fonte da telemetria">
+                  <button type="button" class="button secondary" data-master-action="simulador_telemetria" data-source-value="0" data-cap="4096" aria-pressed="false" disabled>Sensores reais</button>
+                  <button type="button" class="button secondary" data-master-action="simulador_telemetria" data-source-value="1" data-cap="4096" aria-pressed="false" disabled>Telemetria simulada</button>
+                </div>
+                <button id="refresh-simulator-state" type="button" class="button secondary">Atualizar</button>
+              </div>
+              <p id="simulator-checked" class="command-live-meta">Sem consulta.</p>
+            </article>
+          </section>
+          <section class="command-view" data-command-view="wifi" aria-labelledby="command-view-wifi" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-wifi" tabindex="-1">Wi-Fi do Mestre</h2>
+              <p>Gerencie a conexão externa usada para sincronizar dados e buscar atualizações.</p>
+            </header>
+            <div id="wifi-master" class="card command-card">
+              <div class="command-body">
+                <section class="wifi-overview" aria-labelledby="wifi-overview-title">
+                  <div class="wifi-overview-heading">
+                    <div><h3 id="wifi-overview-title">Estado da conexão</h3><span id="wifi-command-state" class="badge muted" role="status">Aguardando o Mestre</span></div>
+                    <button id="refresh-wifi-state" type="button" class="button secondary">Atualizar conexão e redes</button>
+                  </div>
+                  <dl class="wifi-readings">
+                    <div><dt>Rede conectada</dt><dd id="wifi-connected-network">—</dd></div>
+                    <div><dt>Rede principal configurada</dt><dd id="wifi-primary-current">—</dd><dd id="wifi-primary-source" class="wifi-reading-note"></dd></div>
+                    <div><dt>Sinal</dt><dd id="wifi-signal">—</dd><dd id="wifi-channel" class="wifi-reading-note"></dd></div>
+                  </dl>
+                  <p id="wifi-connection-note" class="wifi-note"></p>
+                </section>
+                <div class="wifi-settings-header">
+                  <details class="wifi-disclosure">
+                    <summary>Permissão administrativa</summary>
+                    <label>Senha de permissão<input id="wifi-permission" type="password" autocomplete="off" aria-describedby="wifi-permission-note"></label>
+                    <p id="wifi-permission-note" class="wifi-note">Necessária para alterar a rede principal ou a política de conexão.</p>
+                  </details>
+                  <p id="wifi-form-error" class="wifi-form-error" role="alert" hidden></p>
+                </div>
+                <div class="wifi-settings-grid">
+                  <section class="wifi-settings-panel" aria-labelledby="wifi-saved-title">
+                    <h3 id="wifi-saved-title">Redes salvas</h3>
+                    <label>Rede adicional
+                      <select id="wifi-saved" disabled><option value="">Aguardando lista</option></select>
+                    </label>
+                    <p id="wifi-saved-status" class="wifi-note" role="status"></p>
+                    <div class="wifi-step-actions">
+                      <button type="button" class="button" data-master-action="wifi_conectar_salva" data-cap="512">Testar rede salva</button>
+                      <button type="button" class="button secondary" data-master-action="wifi_primary" data-wifi-source="saved" data-cap="512">Definir como principal</button>
+                      <button type="button" class="button danger" data-master-action="wifi_excluir_salva" data-cap="512">Excluir rede</button>
+                    </div>
+                  </section>
+                  <section class="wifi-settings-panel" aria-labelledby="wifi-add-title">
+                    <h3 id="wifi-add-title">Nova rede</h3>
+                    <div class="wifi-field-grid">
+                      <label>Nome (SSID)<input id="wifi-ssid" type="text" maxlength="32" autocomplete="off"></label>
+                      <label>Senha<input id="wifi-password" type="password" maxlength="63" autocomplete="new-password" placeholder="Vazia para rede aberta"></label>
+                    </div>
+                    <label class="check-field"><input id="wifi-save" type="checkbox"> Salvar se o teste for bem-sucedido</label>
+                    <div class="wifi-step-actions">
+                      <button type="button" class="button" data-master-action="wifi_test" data-cap="512">Testar nova rede</button>
+                      <button type="button" class="button secondary" data-master-action="wifi_primary" data-wifi-source="new" data-cap="512">Definir como principal</button>
+                    </div>
+                  </section>
+                </div>
+                <section class="wifi-settings-panel wifi-policy" aria-labelledby="wifi-policy-title">
+                  <h3 id="wifi-policy-title">Política de conexão</h3>
+                  <div class="wifi-auto-row">
+                    <label>Redes usadas automaticamente
+                        <select id="wifi-auto"><option value="" disabled selected>Aguardando configuração</option><option value="0">Só a principal</option><option value="1">Principal e redes salvas</option></select>
+                      </label>
+                      <button type="button" class="button secondary" data-master-action="wifi_automatico" data-cap="512">Aplicar modo</button>
+                  </div>
+                  <details class="wifi-disclosure">
+                    <summary>Tentativas e tempos</summary>
+                      <div class="wifi-field-grid">
+                        <label>Tentativas por rede<input id="wifi-attempts" type="number" min="1" max="10" step="1"></label>
+                        <label>Tempo por tentativa (s)<input id="wifi-attempt-time" type="number" min="2" max="30" step="0.1"></label>
+                        <label>Entre tentativas (s)<input id="wifi-retry-interval" type="number" min="0.1" max="5" step="0.1"></label>
+                        <label>Limite da sessão (s)<input id="wifi-session-limit" type="number" min="5" max="180" step="0.1"></label>
+                      </div>
+                      <div class="wifi-step-actions">
+                        <button type="button" class="button secondary" data-master-action="wifi_politica" data-cap="512">Salvar política</button>
+                        <button type="button" class="button secondary" data-master-action="wifi_restaurar_politica" data-cap="32768" disabled>Restaurar padrão</button>
+                      </div>
+                  </details>
+                  <details class="wifi-disclosure">
+                    <summary>Restaurar rede principal</summary>
+                    <div class="wifi-step-actions">
+                      <button type="button" class="button secondary" data-master-action="wifi_restaurar_principal" data-cap="512">Voltar à rede do firmware</button>
                     </div>
                   </details>
                 </section>
               </div>
             </div>
-          </details>
-          <h3 class="local-network-heading" hidden>Redes dos painéis</h3>
-          <div id="wifi-local" class="ap-grid">
-            <section class="card wifi-clients-panel" id="wifi-clients-equipe" aria-label="Clientes conectados à rede da Equipe"></section>
-            <section class="card wifi-clients-panel" id="wifi-clients-visitantes" aria-label="Clientes conectados à rede de Visitantes"></section>
-          </div>
-        </section>
-
-        <section id="command-operations" class="command-task" aria-labelledby="command-operations-title">
-          <h2 id="command-operations-title">Operação</h2>
-          <article id="sync-card" class="card sync-card" aria-labelledby="sync-title">
-            <div class="sync-head">
-              <h3 id="sync-title">Sincronização com Google</h3>
-              <span id="sync-badge" class="badge muted">Aguardando consulta</span>
+          </section>
+          <section class="command-view" data-command-view="redes-locais" aria-labelledby="command-view-redes-locais" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-redes-locais" tabindex="-1">Redes locais</h2>
+              <p>Consulte os dispositivos conectados às redes dos painéis.</p>
+            </header>
+            <div id="wifi-local" class="ap-grid">
+              <section class="card wifi-clients-panel" id="wifi-clients-equipe" aria-labelledby="wifi-clients-title-equipe"></section>
+              <section class="card wifi-clients-panel" id="wifi-clients-visitantes" aria-labelledby="wifi-clients-title-visitantes"></section>
             </div>
-            <p id="sync-summary" class="sync-summary">Estado do cartão indisponível.</p>
-            <div class="sync-actions">
-              <button type="button" class="button sync-primary" data-master-action="sincronizar_google" data-cap="512">Enviar pendentes</button>
-              <button id="refresh-sync-state" type="button" class="button secondary">Atualizar</button>
-            </div>
-            <div class="sync-progress" role="progressbar" aria-label="Progresso do arquivo em envio" aria-valuemin="0" aria-valuemax="100" aria-valuetext="Aguardando dados"><span id="sync-progress-fill"></span></div>
-            <p id="sync-progress-label" class="sync-progress-label">Sem transferência.</p>
-            <div class="sync-stats">
-              <div><span>Confirmados</span><strong id="sync-files">—</strong></div>
-              <div><span>Arquivo</span><strong id="sync-current">—</strong></div>
-              <div><span>Transferência</span><strong id="sync-bytes">—</strong></div>
-              <div><span>Velocidade / restante</span><strong id="sync-rate">—</strong></div>
-            </div>
-            <p id="sync-last-result" class="sync-last-result">Sem envio concluído.</p>
-            <p id="sync-checked" class="command-live-meta">Sem consulta.</p>
-          </article>
-          <details id="ota-command" class="card command-card ota-command-card">
-            <summary>Atualização OTA <span>Mestre e satélites</span></summary>
-            <div class="command-body">
-              <div class="ota-panel">
-                <div class="ota-panel-head">
-                  <strong>Estado da atualização</strong>
-                  <button id="refresh-ota-state" type="button" class="button secondary">Atualizar</button>
-                </div>
-                <p id="ota-command-state" class="ota-summary">Aguardando mestre.</p>
-                <p id="ota-master-validation" class="message-state" data-tone="warning" role="status" hidden></p>
-                <div id="ota-targets" class="ota-targets"></div>
-                <p id="ota-state-checked" class="command-live-meta">Sem consulta.</p>
-              </div>
-              <div class="ota-action-layout">
-                <div class="ota-action-step"><button type="button" class="button secondary" data-master-action="verificar_ota" data-cap="128">Verificar versões</button></div>
-                <div class="ota-action-step ota-authorize">
-                  <strong>Autorizar atualização</strong>
-                  <div class="ota-authorize-actions">
-                    <button type="button" class="button secondary" data-master-action="autorizar_mestre" data-cap="128">Mestre</button>
-                    <button type="button" class="button secondary" data-master-action="autorizar_equipe" data-cap="128">Equipe</button>
-                    <button type="button" class="button secondary" data-master-action="autorizar_visitantes" data-cap="128">Visitantes</button>
-                    <button type="button" class="button secondary" data-master-action="autorizar_todos" data-cap="128">Todos</button>
+          </section>
+          <section class="command-view" data-command-view="ensaios" aria-labelledby="command-view-ensaios" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-ensaios" tabindex="-1">Ensaios do veículo</h2>
+              <p>Registre as sessões de cada motorista e acompanhe consumo, velocidade e distância.</p>
+            </header>
+            <div id="autonomy-command" class="card command-card">
+              <form id="autonomy-form" class="command-body autonomy-form">
+                <div id="autonomy-layout" class="autonomy-layout">
+                  <div id="autonomy-setup" class="autonomy-setup">
+                    <fieldset class="autonomy-section">
+                      <legend>Preparar sessão</legend>
+                      <label for="autonomy-name">Arquivo do ensaio</label>
+                      <div class="autonomy-with-unit"><input id="autonomy-name" required maxlength="35" pattern="[A-Za-z0-9_\-]{1,31}(\.[cC][sS][vV])?" placeholder="teste_asfalto_01" autocomplete="off" aria-describedby="autonomy-file-hint"><span>.csv</span></div>
+                      <p id="autonomy-file-hint" class="command-field-status">Use o mesmo nome nas sessões do ensaio.</p>
+                      <div class="command-fields autonomy-session-fields">
+                        <label>Motorista<input id="autonomy-driver" required maxlength="31" autocomplete="off"></label>
+                        <label>Modalidade<select id="autonomy-type"><option value="2">Consumo</option><option value="1">Velocidade</option></select></label>
+                        <label>Piso<select id="autonomy-surface"><option value="0">Asfalto</option><option value="1">Grama</option><option value="2">Terra</option><option value="3">Misto</option><option value="4">Outro</option></select></label>
+                        <label><span>Observação <small>(opcional)</small></span><input id="autonomy-notes" maxlength="51" placeholder="Ex. piso molhado" autocomplete="off"></label>
+                      </div>
+                    </fieldset>
+                    <fieldset class="autonomy-section">
+                      <legend>Término da sessão</legend>
+                      <div class="autonomy-choices">
+                        <label><input type="radio" name="autonomy-end" value="manual" checked><span>Manualmente</span></label>
+                        <label><input type="radio" name="autonomy-end" value="time"><span>Por tempo</span></label>
+                        <label><input type="radio" name="autonomy-end" value="distance"><span>Por distância</span></label>
+                      </div>
+                      <div id="autonomy-time-limit" hidden><label for="autonomy-duration">Duração da sessão</label><div class="autonomy-with-unit"><input id="autonomy-duration" type="number" min="1" max="86400" step="1" value="60" disabled required><span>s</span></div></div>
+                      <div id="autonomy-distance-limit" hidden><label for="autonomy-distance">Distância-alvo</label><div class="autonomy-with-unit"><input id="autonomy-distance" type="number" min="1" max="1000000" step="1" value="1000" disabled required><span>m</span></div></div>
+                      <p id="autonomy-end-hint" class="command-field-status">Salve a sessão ao concluir a rodada. Para gravar os totais, encerre o ensaio.</p>
+                    </fieldset>
                   </div>
+                  <aside id="autonomy-monitor" class="autonomy-monitor" aria-labelledby="autonomy-monitor-title">
+                    <div class="autonomy-monitor-head"><h3 id="autonomy-monitor-title">Gravação</h3><span id="autonomy-status" class="badge muted" role="status">Consultando o Mestre</span></div>
+                    <div class="autonomy-instrument">
+                      <div class="autonomy-timer"><span id="autonomy-clock-label">Tempo da sessão</span><strong id="autonomy-clock" class="autonomy-clock" aria-live="off">00:00</strong><small id="autonomy-current-file"></small></div>
+                      <div class="autonomy-measurement">
+                        <p id="autonomy-live-detail" class="command-field-status">Acompanhe a sessão depois de iniciar.</p>
+                        <progress id="autonomy-target-progress" max="1" aria-label="Progresso até a meta da sessão" hidden></progress>
+                      </div>
+                    </div>
+                    <div class="autonomy-actions">
+                      <button id="autonomy-start" class="button" type="submit" disabled>Iniciar sessão</button>
+                      <button id="autonomy-stop" class="button autonomy-stop" type="button" hidden>Salvar sessão</button>
+                      <button id="autonomy-close" class="button secondary" type="button" disabled>Encerrar ensaio</button>
+                    </div>
+                    <div class="autonomy-files"><button id="autonomy-browse" class="button secondary" type="button">Ver arquivos gravados</button></div>
+                    <p id="autonomy-feedback" class="command-field-status autonomy-feedback" role="status"></p>
+                  </aside>
                 </div>
-                <div class="ota-action-step ota-cancel-step"><button type="button" class="button danger" data-master-action="cancelar_ota" data-cap="128">Cancelar OTA</button></div>
+                <section id="autonomy-result" class="autonomy-result" aria-labelledby="autonomy-result-title" hidden>
+                  <div class="autonomy-result-head"><h3 id="autonomy-result-title" tabindex="-1">Resumo da sessão</h3><div>
+                    <button id="autonomy-next" class="button secondary" type="button">Preparar próxima sessão</button>
+                    <button id="autonomy-download" class="button" type="button">Baixar CSV</button>
+                    <button id="autonomy-download-results" class="button secondary" type="button">Baixar resultados</button>
+                  </div></div>
+                  <dl id="autonomy-result-fields" class="autonomy-facts"></dl>
+                  <p id="autonomy-result-feedback" class="command-field-status autonomy-feedback" role="status"></p>
+                </section>
+                <progress id="autonomy-progress" max="100" value="0" aria-label="Progresso do download" hidden></progress>
+              </form>
+            </div>
+          </section>
+          <section class="command-view" data-command-view="sincronizacao" aria-labelledby="command-view-sincronizacao" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-sincronizacao" tabindex="-1">Sincronização com Google</h2>
+              <p>Acompanhe os arquivos pendentes e o progresso do envio.</p>
+            </header>
+            <article id="sync-card" class="card sync-card" aria-labelledby="sync-title">
+              <div class="sync-head">
+                <h3 id="sync-title" class="command-repeated-title">Sincronização com Google</h3>
+                <span id="sync-badge" class="badge muted">Aguardando consulta</span>
+              </div>
+              <p id="sync-summary" class="sync-summary">Estado do cartão indisponível.</p>
+              <div class="sync-actions">
+                <button type="button" class="button sync-primary" data-master-action="sincronizar_google" data-cap="512">Enviar pendentes</button>
+                <button id="refresh-sync-state" type="button" class="button secondary">Atualizar</button>
+              </div>
+              <div class="sync-progress" role="progressbar" aria-label="Progresso do arquivo em envio" aria-valuemin="0" aria-valuemax="100" aria-valuetext="Aguardando dados"><span id="sync-progress-fill"></span></div>
+              <p id="sync-progress-label" class="sync-progress-label">Sem transferência.</p>
+              <div class="sync-stats">
+                <div><span>Confirmados</span><strong id="sync-files">—</strong></div>
+                <div><span>Arquivo</span><strong id="sync-current">—</strong></div>
+                <div><span>Transferência</span><strong id="sync-bytes">—</strong></div>
+                <div><span>Velocidade / restante</span><strong id="sync-rate">—</strong></div>
+              </div>
+              <p id="sync-last-result" class="sync-last-result">Sem envio concluído.</p>
+              <p id="sync-checked" class="command-live-meta">Sem consulta.</p>
+            </article>
+          </section>
+          <section class="command-view" data-command-view="ota" aria-labelledby="command-view-ota" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-ota" tabindex="-1">Atualização OTA</h2>
+              <p>Verifique as versões de firmware e escolha quais dispositivos podem atualizar.</p>
+            </header>
+            <div id="ota-command" class="card command-card ota-command-card">
+              <div class="command-body">
+                <div class="ota-panel">
+                  <div class="ota-panel-head">
+                    <h3>Estado da atualização</h3>
+                    <button id="refresh-ota-state" type="button" class="button secondary">Atualizar estado</button>
+                  </div>
+                  <dl class="ota-overview">
+                    <div><dt>Estado geral</dt><dd><span id="ota-command-state" class="badge muted" role="status">Aguardando o Mestre</span></dd></div>
+                    <div><dt>Alvo ativo</dt><dd id="ota-active-target">—</dd></div>
+                    <div><dt>Falhas registradas</dt><dd id="ota-failure-count">—</dd></div>
+                  </dl>
+                  <p id="ota-master-validation" class="message-state" data-tone="warning" role="status" hidden></p>
+                  <div id="ota-targets" class="ota-targets"></div>
+                  <p id="ota-state-checked" class="command-live-meta">Sem consulta.</p>
+                </div>
+                <h3 class="ota-actions-title">Comandos de atualização</h3>
+                <div class="ota-action-layout">
+                  <div class="ota-action-step"><button type="button" class="button" data-master-action="verificar_ota" data-cap="128">Verificar versões</button></div>
+                  <div class="ota-action-step ota-authorize">
+                    <strong>Autorizar atualização</strong>
+                    <div class="ota-authorize-actions">
+                      <button type="button" class="button secondary" data-master-action="autorizar_mestre" data-cap="128">Mestre</button>
+                      <button type="button" class="button secondary" data-master-action="autorizar_equipe" data-cap="128">Equipe</button>
+                      <button type="button" class="button secondary" data-master-action="autorizar_visitantes" data-cap="128">Visitantes</button>
+                      <button type="button" class="button secondary" data-master-action="autorizar_todos" data-cap="128">Todos</button>
+                    </div>
+                  </div>
+                  <div class="ota-action-step ota-cancel-step"><button type="button" class="button danger" data-master-action="cancelar_ota" data-cap="128">Cancelar OTA</button></div>
+                </div>
+                <details class="ota-intervals">
+                  <summary>Intervalos de OTA</summary>
+                  <div class="command-fields ota-interval-fields">
+                    <div>
+                      <label>Verificação OTA (min)<input id="ota-interval" type="number" min="1" max="10080" step="1"></label>
+                      <button type="button" class="button secondary" data-master-action="intervalo_ota" data-cap="512">Salvar verificação</button>
+                    </div>
+                    <div>
+                      <label>Telemetria durante OTA (ms)<input id="telemetry-ota-interval" type="number" min="500" max="10000" step="1"></label>
+                      <button type="button" class="button secondary" data-master-action="intervalo_telemetria_ota" data-cap="512">Salvar telemetria</button>
+                    </div>
+                  </div>
+                </details>
               </div>
             </div>
-          </details>
-          <details id="operation-command" class="card command-card operation-command-card">
-            <summary>Relatórios e percurso <span>Ações do mestre</span></summary>
-            <div class="command-body">
-              <div class="operation-actions">
-                <div><strong>Relatórios</strong><p id="report-state">Indisponível</p><button type="button" class="button secondary" data-master-action="alternar_relatorios" data-cap="512">Pausar ou retomar</button></div>
-                <div><strong>Resumo serial</strong><p>Saída no terminal físico.</p><button type="button" class="button secondary" data-master-action="resumo_terminal" data-cap="256">Solicitar resumo</button></div>
-                <div><strong>Distância da sessão</strong><button type="button" class="button danger" data-master-action="zerar_percurso" data-cap="512">Zerar percurso</button></div>
-              </div>
-              <details class="operation-advanced">
-                <summary>Intervalos de relatório e OTA</summary>
-                <div class="command-fields">
-                  <label>Grupo
-                    <select id="report-group"><option value="0">Telemetria</option><option value="1">UART</option><option value="2">Sistema</option><option value="3">OTA</option></select>
+          </section>
+          <section class="command-view" data-command-view="ajustes" aria-labelledby="command-view-ajustes" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-ajustes" tabindex="-1">Ajustes dos dispositivos</h2>
+              <p>Selecione um dispositivo para editar parâmetros ou testar as saídas do Mestre.</p>
+            </header>
+            <div id="developer-command" class="card command-card">
+              <div class="command-body developer-body">
+                <div id="developer-devices" class="developer-tabs developer-device-tabs" role="tablist" aria-label="Dispositivo">
+                  <button type="button" id="developer-device-mestre" role="tab" aria-controls="developer-panel-mestre" aria-selected="true">Mestre</button>
+                  <button type="button" id="developer-device-equipe" role="tab" aria-controls="developer-panel-equipe" aria-selected="false" tabindex="-1">Equipe</button>
+                  <button type="button" id="developer-device-visitantes" role="tab" aria-controls="developer-panel-visitantes" aria-selected="false" tabindex="-1">Visitantes</button>
+                </div>
+                <details class="developer-permission">
+                  <summary>Permissão de edição</summary>
+                  <label>Senha de permissão<input id="developer-permission" type="password" autocomplete="off"
+                    aria-describedby="developer-permission-help">
+                    <small id="developer-permission-help">Usada para salvar configurações e solicitar testes de saída.</small>
                   </label>
-                  <label>Intervalo (ms)<input id="report-interval" type="number" min="0" max="4294967295" step="1" placeholder="0 desativa"></label>
-                  <button type="button" class="button secondary" data-master-action="intervalo_relatorio" data-cap="512">Salvar relatório</button>
-                </div>
-                <div class="command-fields ota-interval-fields">
-                  <div>
-                    <label>Verificação OTA (min)<input id="ota-interval" type="number" min="1" max="10080" step="1"></label>
-                    <button type="button" class="button secondary" data-master-action="intervalo_ota" data-cap="512">Salvar verificação</button>
-                  </div>
-                  <div>
-                    <label>Telemetria durante OTA (ms)<input id="telemetry-ota-interval" type="number" min="500" max="10000" step="1"></label>
-                    <button type="button" class="button secondary" data-master-action="intervalo_telemetria_ota" data-cap="512">Salvar telemetria</button>
-                  </div>
-                </div>
-              </details>
-            </div>
-          </details>
-          <details id="terminal-logs" class="card command-card">
-            <summary>Logs do terminal <span>Níveis, perfil e cores</span></summary>
-            <div class="command-body">
-              <p id="terminal-log-status" class="command-field-status" role="status">Aguardando consulta.</p>
-              <div class="command-fields">
-                <label>Ajuste<select id="terminal-log-type"><option value="0">Nível global</option><option value="3">Nível por fonte</option><option value="1">Perfil NEXUS</option><option value="2">Cores no serial</option></select></label>
-                <label id="terminal-log-source-field" hidden>Fonte<select id="terminal-log-source"></select></label>
-                <label>Valor<select id="terminal-log-value"></select></label>
-                <label>Senha de permissão<input id="terminal-log-permission" type="password" autocomplete="off"></label>
-              </div>
-              <div class="wifi-step-actions">
-                <button id="refresh-terminal-logs" type="button" class="button secondary" disabled>Atualizar</button>
-                <button type="button" class="button" data-master-action="logs_terminal" data-cap="65536" disabled>Aplicar</button>
-              </div>
-              <details class="operation-advanced"><summary>Níveis por fonte</summary><ul id="terminal-log-levels" class="sensor-rows"></ul></details>
-            </div>
-          </details>
-        </section>
-
-        <section id="command-developer" class="command-task" aria-labelledby="command-developer-title">
-          <h2 id="command-developer-title">Desenvolvedor</h2>
-          <details id="developer-command" class="card command-card">
-            <summary>Ajustes dos dispositivos</summary>
-            <div class="command-body developer-body">
-              <div id="developer-devices" class="developer-tabs developer-device-tabs" role="tablist" aria-label="Dispositivo">
-                <button type="button" id="developer-device-mestre" role="tab" aria-controls="developer-panel-mestre" aria-selected="true">Mestre</button>
-                <button type="button" id="developer-device-equipe" role="tab" aria-controls="developer-panel-equipe" aria-selected="false" tabindex="-1">Equipe</button>
-                <button type="button" id="developer-device-visitantes" role="tab" aria-controls="developer-panel-visitantes" aria-selected="false" tabindex="-1">Visitantes</button>
-              </div>
-              <div class="developer-toolbar">
-                <label>Senha dos ajustes<input id="developer-permission" type="password" autocomplete="off"
-                  aria-describedby="developer-permission-help">
-                  <small id="developer-permission-help">Digite uma vez enquanto esta página estiver aberta.</small>
-                </label>
-              </div>
-              <div id="developer-panel-mestre" role="tabpanel" aria-labelledby="developer-device-mestre">
-                <div id="developer-tabs" class="developer-tabs" role="tablist" aria-label="Grupos de ajustes do Mestre"></div>
-                <fieldset id="developer-fields" class="developer-fields" aria-label="Ajustes do Mestre" disabled>
-                  <div class="developer-toolbar">
-                    <p id="developer-status" class="command-field-status" role="status">Aguardando consulta.</p>
+                </details>
+                <div id="developer-panel-mestre" role="tabpanel" aria-labelledby="developer-device-mestre">
+                  <div class="developer-toolbar developer-section-head">
+                    <div><h3>Parâmetros do Mestre</h3><p id="developer-status" class="command-field-status" role="status">Aguardando consulta.</p></div>
                     <button type="button" id="developer-save" class="button"
                       data-master-action="ajuste_desenvolvedor" disabled>Salvar alterações</button>
                   </div>
-                  <div id="developer-settings"></div>
-                </fieldset>
+                  <div id="developer-tabs" class="developer-tabs" role="tablist" aria-label="Grupos de ajustes do Mestre"></div>
+                  <fieldset id="developer-fields" class="developer-fields" aria-label="Ajustes do Mestre" disabled>
+                    <div id="developer-settings"></div>
+                  </fieldset>
+                  <details class="developer-archives developer-tests">
+                    <summary>Testes de saída</summary>
+                    <div class="command-fields">
+                      <label>Frequência do buzzer (Hz)
+                        <input id="buzzer-test-frequency" type="number" min="200" max="5000" step="1" value="2000" disabled>
+                      </label>
+                      <label>Duração do tom (ms)
+                        <input id="buzzer-test-duration" type="number" min="100" max="10000" step="1" value="2000" disabled>
+                      </label>
+                      <button type="button" class="button" data-master-action="testar_saida" data-output-test="1" disabled>Testar buzzer</button>
+                    </div>
+                    <div class="command-fields">
+                      <button type="button" class="button" data-master-action="testar_saida" data-output-test="2" disabled>Testar LEDs</button>
+                      <button type="button" class="button" data-master-action="testar_saida" data-output-test="3" disabled>Testar relé</button>
+                      <button type="button" class="button" data-master-action="testar_saida" data-output-test="4" disabled>Testar DAC</button>
+                    </div>
+                    <p class="command-field-status">Relé e DAC exigem o firmware de bancada e o controlador de tração desconectado.</p>
+                  </details>
+                </div>
+                <div id="developer-panel-equipe" role="tabpanel" aria-labelledby="developer-device-equipe" hidden></div>
+                <div id="developer-panel-visitantes" role="tabpanel" aria-labelledby="developer-device-visitantes" hidden></div>
               </div>
-              <div id="developer-panel-equipe" role="tabpanel" aria-labelledby="developer-device-equipe" hidden></div>
-              <div id="developer-panel-visitantes" role="tabpanel" aria-labelledby="developer-device-visitantes" hidden></div>
             </div>
-          </details>
-          <details class="card command-card">
-            <summary>Confirmações do painel</summary>
-            <form id="confirmation-preferences" class="command-body">
-              <div class="command-fields">
-                <label>Tempo antes de confirmar (s)
-                  <input id="command-confirmation-seconds" type="number" min="0" max="60" step="1"
-                    value="3" required aria-describedby="command-confirmation-help">
+          </section>
+          <section class="command-view" data-command-view="arquivos" aria-labelledby="command-view-arquivos" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-arquivos" tabindex="-1">Arquivos do cartão SD</h2>
+              <p>Encontre ensaios, registros de telemetria e logs do Mestre.</p>
+            </header>
+            <section class="developer-archives" aria-labelledby="developer-archives-title">
+              <h3 id="developer-archives-title" class="command-repeated-title">Arquivos do cartão SD</h3>
+              <div class="command-fields archive-controls">
+                <label>Tipo de arquivo
+                  <select id="archive-kind">
+                    <option value="0">Logs do Mestre</option>
+                    <option value="1">Telemetria concluída</option>
+                    <option value="2">Telemetria enviada</option>
+                    <option value="3">Telemetria em gravação</option>
+                    <option value="4" selected>Ensaios do veículo (CSV)</option>
+                  </select>
                 </label>
-                <button type="submit" class="button secondary">Aplicar</button>
+                <label>Buscar por nome
+                  <input type="search" id="archive-search" maxlength="47" placeholder="Parte do nome ou extensão" spellcheck="false" autocomplete="off">
+                </label>
+                <label>Ordenar por
+                  <select id="archive-order"><option value="recentes">Mais recentes primeiro</option><option value="cartao">Ordem do cartão</option></select>
+                </label>
+                <button type="button" class="button secondary" id="archive-list">Buscar no cartão</button>
+                <button type="button" class="button secondary" id="archive-cancel" hidden>Cancelar</button>
               </div>
-              <p id="command-confirmation-help" class="command-field-status">Use 0 para desligar a contagem. Para armar, a espera é de pelo menos 3 s.</p>
-              <p id="command-confirmation-status" class="command-field-status" role="status" hidden></p>
-            </form>
-          </details>
-        </section>
-
-        <section id="command-activity" class="command-task" aria-labelledby="command-activity-title">
-          <h2 id="command-activity-title">Atividade</h2>
-          <article id="command-overview" class="card command-overview" aria-live="polite">
-            <div class="command-overview-top"><h3 id="command-live-name">Nenhuma ação enviada</h3><span id="command-live-status" class="badge muted">Sem solicitação</span></div>
-            <p id="command-live-text"></p>
-            <div class="command-stages" aria-label="Etapas da última ação">
-              <div><span>Envio</span><strong id="command-stage-send">—</strong></div>
-              <div><span>Resposta</span><strong id="command-stage-response">—</strong></div>
-              <div><span>Estado</span><strong id="command-stage-state">—</strong></div>
+              <p id="archive-status" class="command-field-status" role="status"></p>
+              <progress id="archive-progress" max="100" value="0" aria-label="Progresso do download" hidden></progress>
+              <ul id="archive-items"></ul>
+              <div class="wifi-step-actions archive-pagination">
+                <button type="button" class="button secondary" id="archive-prev" hidden>Anterior</button>
+                <span id="archive-page"></span>
+                <button type="button" class="button secondary" id="archive-next" hidden>Próxima</button>
+              </div>
+              <details class="command-archive-maintenance">
+                <summary>Manutenção do cartão</summary>
+                <label>Senha de permissão<input id="archive-permission" type="password" autocomplete="off"></label>
+                <div class="wifi-step-actions">
+                  <button type="button" class="button danger" id="archive-erase">Apagar todos os arquivos do SD</button>
+                  <button type="button" class="button secondary" id="archive-erase-status">Consultar limpeza</button>
+                </div>
+              </details>
+            </section>
+          </section>
+          <section class="command-view" data-command-view="confirmacoes" aria-labelledby="command-view-confirmacoes" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-confirmacoes" tabindex="-1">Confirmações do painel</h2>
+              <p>Defina o tempo de espera antes de confirmar uma ação.</p>
+            </header>
+            <div id="confirmation-command" class="card command-card">
+              <form id="confirmation-preferences" class="command-body">
+                <div class="command-fields">
+                  <label>Tempo antes de confirmar (s)
+                    <input id="command-confirmation-seconds" type="number" min="0" max="60" step="1"
+                      value="3" required aria-describedby="command-confirmation-help">
+                  </label>
+                  <button type="submit" class="button secondary">Aplicar</button>
+                </div>
+                <p id="command-confirmation-help" class="command-field-status">Use 0 para desligar a contagem. Para armar, a espera é de pelo menos 3 s.</p>
+                <p id="command-confirmation-status" class="command-field-status" role="status" hidden></p>
+              </form>
             </div>
-            <p id="command-live-meta" class="command-live-meta"></p>
-          </article>
-          <article class="card command-history-card">
-            <ol id="master-command-history" class="events command-run-list"><li>Nenhuma ação nesta sessão.</li></ol>
-          </article>
-        </section>
+          </section>
+          <section class="command-view" data-command-view="atividade" aria-labelledby="command-view-atividade" hidden>
+            <header class="command-view-heading">
+              <h2 id="command-view-atividade" tabindex="-1">Histórico de ações</h2>
+              <p>Acompanhe os comandos enviados nesta sessão e as respostas do Mestre.</p>
+            </header>
+            <article id="command-overview" class="card command-overview" aria-live="polite">
+              <div class="command-overview-top"><h3 id="command-live-name">Nenhuma ação enviada</h3><span id="command-live-status" class="badge muted">Sem solicitação</span></div>
+              <p id="command-live-text"></p>
+              <div class="command-stages" aria-label="Etapas da última ação">
+                <div><span>Envio</span><strong id="command-stage-send">—</strong></div>
+                <div><span>Resposta</span><strong id="command-stage-response">—</strong></div>
+                <div><span>Estado</span><strong id="command-stage-state">—</strong></div>
+              </div>
+              <p id="command-live-meta" class="command-live-meta"></p>
+            </article>
+            <article id="command-history-card" class="card command-history-card">
+              <ol id="master-command-history" class="events command-run-list"><li>Nenhuma ação nesta sessão.</li></ol>
+            </article>
+          </section>
+        </div>
       </div>
+      <dialog id="command-drawer" aria-labelledby="command-drawer-title">
+        <header class="command-drawer-heading">
+          <h2 id="command-drawer-title">Áreas de comandos</h2>
+          <button id="command-menu-close" class="button secondary" type="button">Fechar</button>
+        </header>
+      </dialog>
     </section>
     <section id="visitantes" class="page device-page" role="tabpanel" aria-labelledby="tab-visitantes">
       <div class="page-heading device-heading"><div><h1 id="title-visitantes">Visitantes</h1><p>Satélite de exibição</p></div><span id="visitantes-auto" class="device-link-status message-state" role="status">Aguardando enlace</span></div>
       <div id="visitantes-content"></div>
     </section>
     <section id="controle" class="page" role="tabpanel" aria-labelledby="tab-controle">
-      <div class="page-heading"><h1>Controle do veículo</h1><span id="actuation-status" class="badge muted">Atuação não confirmada</span></div>
+      <header class="page-heading"><h1 id="title-controle">Controle do veículo</h1></header>
       <div id="critical-notice" class="notice" role="status" aria-live="polite" hidden></div>
-      <div class="critical-telemetry card"><div class="critical-telemetry-head"><h2>Leitura do veículo</h2><span id="critical-freshness" class="badge muted">Aguardando telemetria</span></div>
-        <dl class="critical-readings"><div class="critical-speed"><dt>Velocidade</dt><dd id="critical-speed">—</dd><small>km/h</small></div><div class="critical-soc"><dt>Carga simulada</dt><dd id="critical-soc">—</dd></div><div><dt>Acelerador</dt><dd id="critical-throttle">—</dd></div><div><dt>Freio</dt><dd id="critical-brake">—</dd></div><div><dt>Corrente</dt><dd id="critical-current">—</dd></div><div><dt>Tensão</dt><dd id="critical-voltage">—</dd></div><div><dt>Potência</dt><dd id="critical-power">—</dd></div></dl>
-      </div>
-      <article id="remote-control" class="card remote-control">
-        <div class="critical-control-head"><div><h2>Parada remota</h2></div><button type="button" class="button danger critical-stop" aria-describedby="critical-stop-note" data-master-action="parada_remota" data-cap="8192">PARADA DE EMERGÊNCIA</button></div>
-        <div id="critical-stop-note" class="critical-stop-note message-state" data-tone="emergency" role="note"><span class="critical-stop-symbol" aria-hidden="true">!</span><p>Ao pressionar, o comando é enviado sem confirmação.</p></div>
-        <p id="remote-state" class="message-state" data-tone="info" role="status">Consultando estado do controle.</p>
-        <section class="critical-status" aria-labelledby="control-status-title">
+      <div id="remote-control" class="control-workspace">
+        <section class="card control-traction" aria-labelledby="control-traction-title">
+          <h2 id="control-traction-title">Tração</h2>
+          <p id="remote-state" class="message-state" data-tone="info" role="status">Consultando estado do controle.</p>
+          <p id="remote-relay-cut" class="message-state" data-tone="warning" role="status" hidden></p>
+          <div class="control-stop">
+            <button type="button" class="button danger critical-stop" aria-describedby="critical-stop-note" data-master-action="parada_remota" data-cap="8192">Parada de emergência</button>
+            <p id="critical-stop-note">Envia a parada imediatamente ao tocar.</p>
+          </div>
+          <div class="control-arm">
+            <button type="button" class="button secondary" aria-describedby="remote-arm-guidance remote-rearm-wait" data-master-action="liberar_parada_remota" data-cap="8192" disabled>Armar tração</button>
+            <div>
+              <p id="remote-arm-guidance">Pare o veículo e solte o acelerador.</p>
+              <p id="remote-rearm-wait" role="status" hidden></p>
+            </div>
+          </div>
+        </section>
+        <section class="critical-telemetry card" aria-labelledby="control-telemetry-title">
+          <div class="critical-telemetry-head"><h2 id="control-telemetry-title">Leituras do veículo</h2><span id="critical-freshness" class="badge muted">Aguardando telemetria</span></div>
+          <dl class="critical-readings">
+            <div class="critical-speed"><dt>Velocidade</dt><dd><span id="critical-speed">—</span> <small>km/h</small></dd></div>
+            <div class="critical-soc"><dt>Estado de carga</dt><dd id="critical-soc">—</dd></div>
+            <div class="critical-pedal"><dt>Acelerador</dt><dd id="critical-throttle">—</dd></div>
+            <div class="critical-pedal"><dt>Freio</dt><dd id="critical-brake">—</dd></div>
+            <div><dt>Corrente</dt><dd id="critical-current">—</dd></div>
+            <div><dt>Tensão</dt><dd id="critical-voltage">—</dd></div>
+            <div><dt>Potência</dt><dd id="critical-power">—</dd></div>
+          </dl>
+        </section>
+        <section class="card critical-status" aria-labelledby="control-status-title">
           <div class="critical-status-head">
             <h2 id="control-status-title">Estado do controle</h2>
             <button id="refresh-remote-control" type="button" class="button secondary">Atualizar estado</button>
@@ -548,16 +754,20 @@
             <div><dt>Chave de marcha</dt><dd id="remote-gear-physical">—</dd></div>
             <div><dt>Marcha permitida</dt><dd id="remote-gear-current">—</dd></div>
             <div><dt>Marcha máxima</dt><dd id="remote-gear-limit-current">—</dd></div>
-            <div><dt>Sentido</dt><dd id="remote-reverse-current">—</dd></div>
-            <div><dt>Velocidade máxima</dt><dd id="remote-speed-current">—</dd></div>
+            <div><dt>Referência de velocidade</dt><dd id="remote-speed-current">—</dd></div>
+            <div class="remote-effective-limit"><dt>Teto em uso</dt><dd id="remote-speed-effective">—</dd></div>
             <div><dt>Acelerador máximo</dt><dd id="remote-throttle-max-current">—</dd></div>
-            <div class="remote-stop-reading"><dt>Parada e relé</dt><dd id="remote-stop-current">—</dd></div>
+            <div class="remote-traction-reading remote-stop-reading"><dt>Parada de emergência</dt><dd id="remote-stop-current">—</dd></div>
+            <div class="remote-traction-reading"><dt>Corte pelo relé</dt><dd id="remote-relay-current">—</dd></div>
           </dl>
-          <p id="remote-checked" class="context-note">Nenhuma consulta recebida.</p>
+          <span id="actuation-status" class="badge warn" hidden>DAC indisponível</span>
+          <p id="remote-reading-warning" class="context-note" hidden></p>
         </section>
-        <div class="critical-control-grid">
-          <section class="critical-settings" aria-labelledby="control-limits-title">
-            <h2 id="control-limits-title">Marcha e limites</h2>
+          <section class="card critical-settings" aria-labelledby="control-limits-title">
+            <div class="control-settings-head">
+              <h2 id="control-limits-title">Marcha e limites</h2>
+              <a class="panel-link" href="#comandos/ajustes" data-panel-route="comandos/ajustes">Ajustes dos dispositivos</a>
+            </div>
             <div class="remote-fields">
               <div>
                 <span id="remote-gear-label">Marcha máxima</span>
@@ -576,8 +786,9 @@
                 <small id="reverse-permission-state">Aguardando o Mestre.</small>
               </div>
               <div>
-                <label for="remote-speed">Velocidade máxima (km/h)</label>
-                <input id="remote-speed" type="number" min="0" max="35" step="0.01" value="0">
+                <label for="remote-speed">Referência de velocidade (km/h)</label>
+                <input id="remote-speed" type="number" min="0" max="35" step="0.01" value="0" aria-describedby="remote-speed-help">
+                <small id="remote-speed-help">Em frente, vale o maior valor entre esta referência e o teto da marcha em uso. Zero bloqueia a tração.</small>
                 <button type="button" class="button" data-master-action="velocidade_maxima" data-cap="8192">Salvar velocidade</button>
               </div>
               <div>
@@ -587,21 +798,12 @@
               </div>
             </div>
           </section>
-          <div class="critical-support">
-            <section class="critical-release" aria-labelledby="control-rearm-title">
-              <h2 id="control-rearm-title">Armar</h2>
-              <p id="remote-arm-guidance">Com o veículo parado, solte o pedal do acelerador para armar.</p>
-              <p id="remote-rearm-wait" role="status" hidden></p>
-              <button type="button" class="button secondary" aria-describedby="remote-rearm-wait" data-master-action="liberar_parada_remota" data-cap="8192" disabled>Armar</button>
-            </section>
-          </div>
-        </div>
-      </article>
+      </div>
     </section>
     <section id="sobre" class="page" role="tabpanel" aria-labelledby="tab-sobre">
       <article class="card about-layout" aria-labelledby="about-title">
         <div class="about-identity">
-          <img class="project-symbol" src="/* PROJECT_LOGO */" alt="Símbolo do Carro Elétrico UFSM-CS: carro elétrico e raio">
+          <img class="project-symbol" src="/* PROJECT_LOGO */" loading="lazy" width="556" height="474" alt="Símbolo do Carro Elétrico UFSM-CS: carro elétrico e raio">
         </div>
         <div class="about-credits">
           <h1 id="about-title">Carro Elétrico UFSM-CS</h1>
@@ -623,6 +825,30 @@
       </article>
     </section>
   </main>
+  <dialog id="display-dialog" aria-labelledby="display-title">
+    <form method="dialog">
+      <h2 id="display-title">Preferências de leitura</h2>
+      <div class="display-fields">
+        <label for="display-smoothing">Transição dos números</label>
+        <select id="display-smoothing" aria-describedby="display-smoothing-help" autofocus>
+          <option value="0">Direta</option>
+          <option value="0.5">Rápida</option>
+          <option value="1" selected>Suave</option>
+          <option value="1.6">Mais suave</option>
+        </select>
+        <p id="display-smoothing-help">Ajusta a animação das leituras da telemetria.</p>
+        <label for="display-font-size">Tamanho do texto</label>
+        <select id="display-font-size">
+          <option value="90">90%</option>
+          <option value="100" selected>100%</option>
+          <option value="110">110%</option>
+          <option value="120">120%</option>
+        </select>
+        <button id="theme-toggle" class="button secondary" type="button" aria-pressed="false">Tema claro</button>
+      </div>
+      <div class="dialog-actions"><button class="button">Concluir</button></div>
+    </form>
+  </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text"><form method="dialog"><h2 id="confirm-title">Confirmar ação</h2><p id="confirm-text"></p><p id="confirm-wait" role="status" hidden></p><div class="dialog-actions"><button value="cancel" class="button secondary">Cancelar</button><button id="confirm-action" value="confirm" class="button danger">Confirmar</button></div></form></dialog>
   <script>/* NEXUS_JS */</script>
 </body>

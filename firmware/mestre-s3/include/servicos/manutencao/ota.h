@@ -16,6 +16,7 @@ enum class EstadoServicoOta : uint8_t {
     Aplicado,
     Cancelado,
     Falha,
+    RedeIndisponivel = 15, // Os códigos 10 a 14 são reservados à validação no protocolo.
 };
 
 enum class AlvoOta : uint8_t {
@@ -40,6 +41,7 @@ enum class EstadoOtaSatelite : uint8_t {
     EmObservacao,
     Retornou,
     Revertido,
+    Validando,
 };
 
 enum class EstadoValidacaoOta : uint8_t {
@@ -58,6 +60,7 @@ struct ProgressoTransferenciaOta {
 struct SituacaoOtaSatelite {
     EstadoOtaSatelite estado = EstadoOtaSatelite::Desconhecido;
     bool acompanhando_validacao = false;
+    bool progresso_etapa_conhecido = false;
     char versao_atual[24] = {};
     char versao_disponivel[24] = {};
     ProgressoTransferenciaOta progresso;

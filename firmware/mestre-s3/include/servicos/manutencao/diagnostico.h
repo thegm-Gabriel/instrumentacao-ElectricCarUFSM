@@ -143,6 +143,8 @@ struct DiagnosticoI2c {
     uint32_t sondagens_ok = 0;
     uint32_t enderecos_ausentes = 0;
     esp_err_t ultimo_erro = ESP_OK;
+    uint32_t esperas_expiradas = 0;
+    uint32_t timeouts_transferencia = 0;
 };
 
 struct DiagnosticoEncoder {

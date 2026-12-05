@@ -58,7 +58,6 @@
               <div class="pedal-track" aria-hidden="true"><span id="brake-fill" class="scale-fill"></span></div>
             </div>
           </div>
-          <div class="speed-footer"><strong id="motion-state">Sem leitura</strong></div>
           <figure class="project-vehicle">
             <div class="vehicle-track-scene" aria-hidden="true">
               <div class="vehicle-track"><div id="vehicle-track-lines"></div></div>
@@ -68,15 +67,14 @@
         </div>
         <div class="primary-stack">
           <article id="power-motion-card" class="card metric-card power-motion-card" hidden>
-            <div class="metric-copy"><h2>Potência elétrica</h2></div>
+            <div class="metric-copy"><h2>Potência consumida</h2></div>
             <div class="metric-reading"><strong id="power-rail-value" class="reading empty">Sem leitura</strong><span id="power-rail-unit"></span></div>
-            <div id="power-rail" class="power-rail" role="img" aria-label="Potência elétrica sem leitura">
+            <div id="power-rail" class="power-rail" role="img" aria-label="Potência consumida sem leitura">
               <div class="power-rail-track" aria-hidden="true">
                 <span id="power-rail-fill" class="scale-fill"></span>
                 <i id="power-peak-marker" class="peak-marker"></i>
               </div>
             </div>
-            <small id="power-flow">Aguardando medição.</small>
           </article>
           <article class="card metric-card battery-card">
             <div class="metric-copy"><h2>Carga da bateria</h2></div>
@@ -114,7 +112,7 @@
       </section>
 
       <section class="section energy-section" aria-labelledby="energy-title">
-        <div class="section-heading"><div><h2 id="energy-title">Energia</h2></div></div>
+        <div class="section-heading"><h2 id="energy-title">Bateria e consumo</h2></div>
         <p id="energy-unavailable" class="availability-note">Aguardando dados para verificar se há medições elétricas.</p>
         <div id="energy-live-grid" class="energy-live-grid" hidden>
           <article class="card detail-card">
@@ -127,7 +125,6 @@
           <article class="card detail-card">
             <div class="detail-top">
               <h3>Corrente elétrica</h3>
-              <details class="info-disclosure"><summary class="info" aria-label="Sobre corrente elétrica">i</summary><span class="info-tip">Corrente negativa indica devolução de energia.</span></details>
             </div>
             <strong id="current-value" class="reading empty">Sem leitura</strong>
           </article>

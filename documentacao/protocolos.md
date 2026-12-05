@@ -8,7 +8,7 @@ binárias usadas pelo Mestre, pela Equipe e por Visitantes.
 ## Enlace físico
 
 As duas UARTs do mestre são independentes e bidirecionais. Usam nível de 3,3 V,
-8N1 e 1.000.000 baud de `configuracao_enlace_uart.h`. O parser de
+8N1 e 500.000 baud de `configuracao_enlace_uart.h`. O parser de
 `protocolo_enlace_uart.h` distingue telemetria (`AA 55` para dados, `AA 56`
 para ACK), comandos (`C7 7C`) e OTA (`A5 5A`) pelo início do quadro. Os inteiros
 multibyte dos quadros compactados usam little-endian, ordem nativa do ESP32-S3 e do ESP32-C3.
@@ -29,6 +29,9 @@ revisão deste arquivo.
 Além dos valores brutos, a versão 5 transporta aceleração em g, giroscópio em
 graus por segundo, aceleração longitudinal filtrada, temperatura e o estado de
 calibração/eixo do MPU6050.
+Satélites que anunciam `CAPACIDADE_SATELITE_POTENCIA_FRACIONARIA` recebem a
+fração assinada de potência em passos de 1/16 W nos quatro bits altos de
+`estado_ina`. Os demais recebem watts inteiros e esses bits zerados.
 Qualquer alteração no formato deve ser aplicada primeiro neste arquivo.
 
 O pacote começa com marcador, versão, tipo, tamanho, sequência e tempo do

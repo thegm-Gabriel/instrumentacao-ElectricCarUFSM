@@ -20,6 +20,7 @@ constexpr std::size_t CAPACIDADE_FILA_UART_TX                 = 4;
 // Telemetria ao vivo
 // Intervalos do envio em condições normais e durante OTA.
 constexpr int INTERVALO_TELEMETRIA_MS                 = 250;
+constexpr uint32_t INTERVALO_RECUPERACAO_ENLACE_MS    = 5000;
 constexpr uint32_t INTERVALO_TELEMETRIA_OTA_PADRAO_MS = 2000;
 constexpr uint32_t INTERVALO_TELEMETRIA_OTA_MINIMO_MS = 500;
 constexpr uint32_t INTERVALO_TELEMETRIA_OTA_MAXIMO_MS = 10000;

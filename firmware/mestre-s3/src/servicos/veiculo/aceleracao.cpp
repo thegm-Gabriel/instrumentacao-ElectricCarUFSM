@@ -1,6 +1,7 @@
 // Implementa aquisição filtrada e calibração do movimento longitudinal.
+#include "nucleo/configuracao/mpu6050.h"
 #include "nucleo/configuracao/tarefas.h"
-#include "nucleo/configuracao/veiculo.h"
+#include "nucleo/calculos_veiculo.h"
 #include "servicos/manutencao/supervisao.h"
 #include "servicos/veiculo/aceleracao.h"
 #include "servicos/manutencao/ajustes.h"
@@ -17,7 +18,6 @@
 
 namespace {
 constexpr char ETIQUETA[] = "servico_aceleracao";
-constexpr float GRAVIDADE_PADRAO_MS2 = 9.80665f;
 constexpr float DOIS_PI = 6.28318530717958647692f;
 constexpr float GRAUS_PARA_RADIANOS = 0.01745329251994329577f;
 
@@ -295,11 +295,13 @@ void tarefa_aquisicao(void*) {
         const esp_err_t erro = mpu6050_ler(&leitura);
         const int64_t agora_us = esp_timer_get_time();
         if (erro != ESP_OK) {
-            ++falhas_seguidas;
-            portENTER_CRITICAL(&trava_estado);
-            estado.erros_leitura++;
-            estado.ultimo_erro = erro;
-            portEXIT_CRITICAL(&trava_estado);
+            if (erro != ESP_ERR_NOT_FINISHED) {
+                ++falhas_seguidas;
+                portENTER_CRITICAL(&trava_estado);
+                estado.erros_leitura++;
+                estado.ultimo_erro = erro;
+                portEXIT_CRITICAL(&trava_estado);
+            }
             // Não integre no próximo ciclo todo o tempo em que não houve uma
             // leitura válida do giroscópio. Isso evita um salto artificial na
             // orientação estimada após uma falha temporária no barramento I2C.
@@ -479,6 +481,7 @@ void tarefa_aquisicao(void*) {
 
         portENTER_CRITICAL(&trava_estado);
         estado.leitura = leitura;
+        estado.instante_leitura_us = agora_us;
         estado.leituras_ok++;
         estado.ultimo_erro = ESP_OK;
         estado.calibrado = calibrado_local;
@@ -499,7 +502,7 @@ void tarefa_aquisicao(void*) {
         estado.aceleracao_longitudinal_g =
             calibrado_local ? aceleracao_filtrada_g * fator_longitudinal : 0.0f;
         estado.aceleracao_longitudinal_ms2 =
-            estado.aceleracao_longitudinal_g * GRAVIDADE_PADRAO_MS2;
+            estado.aceleracao_longitudinal_g * calculos_veiculo::GRAVIDADE_PADRAO_MS2;
         estado.sentido = calibrado_local
                              ? sentido_confirmado
                              : SentidoAceleracaoLongitudinal::Neutro;
@@ -550,6 +553,7 @@ esp_err_t servico_aceleracao_iniciar(
     estado = {};
     estado.iniciado = true;
     estado.leitura = primeira_leitura;
+    estado.instante_leitura_us = esp_timer_get_time();
     estado.leituras_ok = 1;
     portEXIT_CRITICAL(&trava_estado);
 

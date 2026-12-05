@@ -7,6 +7,8 @@
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
 #include "nucleo/configuracao/placa.h"
 
 namespace {
@@ -14,8 +16,9 @@ constexpr char ETIQUETA[] = "adc_pedal";
 adc_oneshot_unit_handle_t unidade_adc = nullptr;
 adc_channel_t canal_pedal{};
 adc_cali_handle_t calibracao_pedal = nullptr;
-bool inicializado = false;
-std::atomic<int> ultimo_bruto{-1};
+std::atomic_bool inicializado{false};
+portMUX_TYPE trava_amostra = portMUX_INITIALIZER_UNLOCKED;
+AmostraBrutaPedal ultima_amostra{};
 }
 
 esp_err_t leitor_pedal_iniciar() {
@@ -74,22 +77,31 @@ esp_err_t leitor_pedal_ler_mv(uint16_t* milivolts) {
         return ESP_ERR_INVALID_STATE;
     int bruto = 0;
     esp_err_t erro = adc_oneshot_read(unidade_adc, canal_pedal, &bruto);
-    ultimo_bruto.store(erro == ESP_OK && bruto >= 0 && bruto <= 4095 ? bruto : -1,
-                       std::memory_order_relaxed);
-    int convertido_mv = 0;
-    if (erro == ESP_OK)
-        erro = adc_cali_raw_to_voltage(calibracao_pedal, bruto,
-                                       &convertido_mv);
-    if (erro != ESP_OK || convertido_mv < 0 || convertido_mv > 3300)
-        return erro == ESP_OK ? ESP_ERR_INVALID_RESPONSE : erro;
-    *milivolts = static_cast<uint16_t>(convertido_mv);
+    AmostraBrutaPedal amostra{};
+    if (erro == ESP_OK && (bruto < 0 || bruto > 4095))
+        erro = ESP_ERR_INVALID_RESPONSE;
+    if (erro == ESP_OK) {
+        amostra.valor = static_cast<uint16_t>(bruto);
+        amostra.instante_us = esp_timer_get_time();
+        // Os extremos da escala podem representar saturação ou curto.
+        erro = bruto == 0 || bruto == 4095
+            ? ESP_ERR_INVALID_RESPONSE
+            : adc_cali_raw_to_voltage(calibracao_pedal, bruto, &amostra.tensao_mv);
+        if (erro == ESP_OK && (amostra.tensao_mv < 0 || amostra.tensao_mv > 3300))
+            erro = ESP_ERR_INVALID_RESPONSE;
+    }
+    amostra.resultado = erro;
+    portENTER_CRITICAL(&trava_amostra);
+    ultima_amostra = amostra;
+    portEXIT_CRITICAL(&trava_amostra);
+    if (erro != ESP_OK) return erro;
+    *milivolts = static_cast<uint16_t>(amostra.tensao_mv);
     return ESP_OK;
 }
 
-esp_err_t leitor_pedal_obter_bruto(uint16_t* valor_bruto) {
-    if (valor_bruto == nullptr) return ESP_ERR_INVALID_ARG;
-    const int valor = ultimo_bruto.load(std::memory_order_relaxed);
-    if (valor < 0) return ESP_ERR_INVALID_STATE;
-    *valor_bruto = static_cast<uint16_t>(valor);
-    return ESP_OK;
+AmostraBrutaPedal leitor_pedal_obter_amostra_bruta() {
+    portENTER_CRITICAL(&trava_amostra);
+    const auto amostra = ultima_amostra;
+    portEXIT_CRITICAL(&trava_amostra);
+    return amostra;
 }

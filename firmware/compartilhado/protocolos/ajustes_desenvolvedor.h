@@ -41,11 +41,24 @@
     CAMPO(uint16_t, soc_cheio_mv, 1, 10000, 15000) \
     CAMPO(uint32_t, soc_repouso_ms, 1, 100, 120000) \
     CAMPO(uint8_t, buzzer_intensidade_percentual, 1, 0, 100) \
-    CAMPO(uint8_t, led_integrado_habilitado, 1, 0, 1)
+    CAMPO(uint8_t, led_integrado_habilitado, 1, 0, 1) \
+    CAMPO(uint32_t, tempo_aviso_armamento_ms, 1, 0, 120000) \
+    CAMPO(uint32_t, tempo_limite_armamento_ms, 1, 1000, 120000) \
+    CAMPO(uint16_t, capacidade_bateria_wh, 1, 0, 50000) \
+    CAMPO(uint32_t, consumo_referencia_centesimos_wh_km, 1, 0, 100000)
+
+#define AJUSTES_DESENVOLVEDOR_MARCHAS(CAMPO) \
+    CAMPO(uint32_t, velocidade_marcha_l_centesimos, 1, 0, 3500) \
+    CAMPO(uint32_t, velocidade_marcha_m_centesimos, 1, 0, 3500) \
+    CAMPO(uint32_t, velocidade_marcha_h_centesimos, 1, 0, 3500) \
+    CAMPO(uint16_t, rampa_marcha_l_decimos_por_s, 1, 0, 1000) \
+    CAMPO(uint16_t, rampa_marcha_m_decimos_por_s, 1, 0, 1000) \
+    CAMPO(uint16_t, rampa_marcha_h_decimos_por_s, 1, 0, 1000)
 
 #define AJUSTES_DESENVOLVEDOR(CAMPO) \
     AJUSTES_DESENVOLVEDOR_BASE(CAMPO) \
-    AJUSTES_DESENVOLVEDOR_EXTRAS(CAMPO)
+    AJUSTES_DESENVOLVEDOR_EXTRAS(CAMPO) \
+    AJUSTES_DESENVOLVEDOR_MARCHAS(CAMPO)
 
 #define AJUSTE_ID(tipo, nome, escala, minimo, maximo) AJUSTE_##nome,
 enum { AJUSTES_DESENVOLVEDOR(AJUSTE_ID) AJUSTES_DESENVOLVEDOR_TOTAL };
@@ -73,3 +86,12 @@ typedef struct __attribute__((packed)) {
 #define AJUSTES_EXTRAS_TAMANHO_LEGADO \
     ((AJUSTE_led_integrado_habilitado - AJUSTE_soc_baterias_serie) * sizeof(int32_t))
 #define AJUSTES_EXTRAS_FORMATO_COM_LED 1u
+#define AJUSTES_EXTRAS_TAMANHO_COM_LED \
+    ((AJUSTE_tempo_aviso_armamento_ms - AJUSTE_soc_baterias_serie) * sizeof(int32_t))
+#define AJUSTES_EXTRAS_FORMATO_COM_ARMAMENTO 2u
+#define AJUSTES_EXTRAS_TAMANHO_COM_ARMAMENTO \
+    ((AJUSTE_capacidade_bateria_wh - AJUSTE_soc_baterias_serie) * sizeof(int32_t))
+#define AJUSTES_EXTRAS_FORMATO_COM_AUTONOMIA 3u
+#define AJUSTES_EXTRAS_TAMANHO_COM_AUTONOMIA \
+    ((AJUSTE_velocidade_marcha_l_centesimos - AJUSTE_soc_baterias_serie) * sizeof(int32_t))
+#define AJUSTES_EXTRAS_FORMATO_COM_MARCHAS 4u

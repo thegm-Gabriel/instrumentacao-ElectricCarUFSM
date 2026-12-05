@@ -77,12 +77,11 @@
     $(peak.markerId).classList.remove('is-visible');
   }
 
-  function showPeak(peak, percentage, regenerating = false) {
+  function showPeak(peak, percentage) {
     const marker = $(peak.markerId);
     const position = Math.min(100, Math.max(0, percentage));
     marker.style.setProperty('--peak-position', position + '%');
     marker.style.setProperty('--peak-duration', peak.durationMs + 'ms');
-    marker.classList.toggle('is-regen', regenerating);
     marker.classList.remove('is-visible');
     void marker.getBoundingClientRect();
     marker.classList.add('is-visible');
@@ -135,20 +134,19 @@
 
   function trackPowerPeak(value) {
     const now=performance.now();
-    if(!finite(value)){resetPowerPeak();return;}
+    if(!finite(value)||value<0){resetPowerPeak();return;}
     if(powerPeak.candidate===null||now-powerPeak.lastAt>2500){
       resetPowerPeak();
       powerPeak.candidate=value;powerPeak.candidateAt=now;powerPeak.lastAt=now;
       return;
     }
     const candidate=powerPeak.candidate;
-    const signChanged=Math.sign(value)!==Math.sign(candidate)&&Math.abs(value)>20;
-    const fell=Math.abs(candidate)-Math.abs(value)>=Math.max(55,Math.abs(candidate)*.25);
-    if(Math.abs(candidate)>=120&&fell&&now>=powerPeak.cooldownUntil){
-      showPeak(powerPeak, Math.abs(candidate) / powerVisualMaxW * 100, candidate < 0);
+    const fell=candidate-value>=Math.max(55,candidate*.25);
+    if(candidate>=120&&fell&&now>=powerPeak.cooldownUntil){
+      showPeak(powerPeak, candidate / powerVisualMaxW * 100);
       powerPeak.cooldownUntil=now+2500;
       powerPeak.candidate=value;powerPeak.candidateAt=now;
-    }else if(signChanged||Math.abs(value)>Math.abs(candidate)||now-powerPeak.candidateAt>3500){
+    }else if(value>candidate||now-powerPeak.candidateAt>3500){
       powerPeak.candidate=value;powerPeak.candidateAt=now;
     }
     powerPeak.lastAt=now;
@@ -254,7 +252,6 @@
     animateValue('speed-value', speed, 1, '', '', current => {
       setScaleFill('speed-fill', current, speedScaleMax);
     });
-    $('motion-state').textContent = speed === null ? 'Sem leitura' : speed < 0.5 ? 'Parado' : 'Em movimento';
     updatePedal('throttle', readNumber(data, 'acelerador_decimos_percentual', 10));
     updatePedal('brake', readNumber(data, 'freio_decimos_percentual', 10));
 
@@ -263,22 +260,19 @@
     });
     $('battery-hint').textContent = charge === null ? '' : 'Estimativa';
 
-    const powerUnit = power === null ? '' : Math.abs(power) >= 1000 ? 'kW' : 'W';
+    const powerUnit = power === null ? '' : power >= 1000 ? 'kW' : 'W';
     const powerScale = powerUnit === 'kW' ? 1000 : 1;
     const powerDisplay = power === null ? null : power / powerScale;
-    const powerDigits = powerUnit === 'kW' ? 2 : 0;
+    const powerDigits = 2;
     const powerCard = $('power-motion-card');
     const rail = $('power-rail');
     powerCard.hidden = power === null;
     trackPowerPeak(power);
     animateValue('power-rail-value', powerDisplay, powerDigits, powerUnit, '', reading => {
       const watts = reading === null ? null : reading * powerScale;
-      powerCard.classList.toggle('is-regen', watts !== null && watts < 0);
-      setScaleFill('power-rail-fill', Math.abs(watts ?? 0), powerVisualMaxW);
-      const flow = watts === null ? '' : watts < 0 ? 'Regeneração' : watts > 0 ? 'Consumo' : 'Sem fluxo elétrico';
-      $('power-flow').textContent = flow;
-      rail.setAttribute('aria-label', watts === null ? 'Potência elétrica sem leitura' :
-        flow + ' · ' + format(watts, 0) + ' W. Escala de 0 a ' + powerVisualMaxW + ' W.');
+      setScaleFill('power-rail-fill', watts ?? 0, powerVisualMaxW);
+      rail.setAttribute('aria-label', watts === null ? 'Potência consumida sem leitura' :
+        'Potência consumida: ' + format(watts, 2) + ' W. Escala de 0 a ' + powerVisualMaxW + ' W.');
     });
 
     animateValue('range-value', range, 1, '', ' km');
@@ -328,14 +322,15 @@
     state.lastArrivalAt = now;
     const electrical = data.eletrica_disponivel === true;
     const power = electrical ? readNumber(data, 'potencia_w') : null;
+    const current = electrical ? readNumber(data, 'corrente_centesimos_a', 100) : null;
     accumulateEnergy(power, distance, now);
     const sample = {
       time: now,
       speed: readNumber(data, 'velocidade_centesimos_kmh', 100),
       accel: data.aceleracao_disponivel ? readNumber(data, 'aceleracao_milesimos_ms2', 1000) : null,
       voltage: electrical ? readNumber(data, 'tensao_pacote_mv', 1000) : null,
-      current: electrical ? readNumber(data, 'corrente_centesimos_a', 100) : null,
-      power,
+      current: current === null ? null : Math.max(0, current),
+      power: power === null ? null : Math.max(0, power),
       battery: readNumber(data, 'carga_decimos_percentual', 10),
       range: readNumber(data, 'autonomia_decimos_km', 10),
       consumption: power !== null && state.consumptionMeters >= consumptionMinMeters
@@ -422,7 +417,7 @@
       return {min:-peak,max:peak};
     }
     const base=key==='voltage'?10:1;
-    return {min:lowest<0?-niceCeiling(Math.abs(lowest)*1.12,base):0,max:niceCeiling(highest*1.12,base)};
+    return {min:0,max:niceCeiling(highest*1.12,base)};
   }
   function drawChart(slot) {
     const motion = slot === 'speed';

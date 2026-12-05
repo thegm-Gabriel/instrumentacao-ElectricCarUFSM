@@ -17,50 +17,6 @@
   gap: 10px;
   margin-bottom: 12px;
 }
-#comandos .command-jump {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: 100%;
-  gap: 2px;
-  padding: 3px;
-  margin: 0 0 16px;
-  border: 1px solid var(--command-line);
-  border-radius: 10px;
-  background: var(--command-inset);
-}
-#comandos .command-jump button {
-  min-height: 44px;
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 13px;
-}
-#comandos .command-jump button:is(:hover, .active) {
-  border-color: #628b9d;
-  background: #284653;
-  color: var(--command-accent);
-}
-#comandos > .command-grid {
-  width: 100%;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 20px;
-  margin: 0;
-}
-#comandos .command-task {
-  display: grid;
-  min-width: 0;
-  gap: 7px;
-  scroll-margin-top: 12px;
-}
-#comandos .command-task > h2 {
-  margin: 0 0 2px;
-  padding-left: 2px;
-  font-size: 15px;
-  line-height: 1.3;
-}
 #comandos :is(.command-card, .fold-panel) {
   border: 1px solid var(--command-line);
   border-radius: 10px;
@@ -158,30 +114,19 @@
   background: #255249;
   color: #d2fae9;
 }
-#comandos .wifi-admin { display: grid; grid-template-columns: minmax(0, 1fr); padding: 9px; }
-#comandos .wifi-admin label { grid-row: auto; }
-#comandos .wifi-state-row { align-items: stretch; gap: 8px; }
-#comandos .wifi-flow-grid {
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  margin-top: 8px;
-}
-#comandos .wifi-step {
-  padding: 12px 0;
-  border: 0;
-  border-top: 1px solid var(--command-line);
-  border-radius: 0;
-  background: transparent;
-}
-#comandos .wifi-step:last-child { padding-bottom: 0; }
-#comandos .wifi-step-heading, #comandos .wifi-step .wifi-step-description {
-  min-height: 0;
-  margin: 0 0 8px;
-}
-#comandos .wifi-step .wifi-step-description { margin: 6px 0 0; }
 #comandos .wifi-step-actions { gap: 7px; margin-top: 8px; }
-#comandos .wifi-step .command-note { margin-top: 7px; padding: 0; border: 0; }
-#comandos .wifi-advanced { margin-top: 10px; }
+.developer-archives { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; }
+.developer-archives h3 { margin: 0 0 10px; }
+.developer-archives .archive-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+#archive-items { list-style: none; margin: 0; padding: 0; }
+#archive-items li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; border-bottom: 1px solid var(--line); padding: 8px 0; }
+#archive-items li > div { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+#archive-items li > .archive-row-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; gap: 6px; }
+#archive-items li strong, #archive-items li small { display: block; }
+#archive-items li small { margin-top: 3px; color: var(--muted); }
+#archive-progress { width: 100%; accent-color: var(--accent); }
+.archive-pagination { align-items: center; }
+#archive-page:empty { display: none; }
 #comandos .ota-panel { margin: 0 0 10px; }
 #comandos .ota-action-layout {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -206,88 +151,9 @@
   margin-top: 5px;
 }
 #comandos .ota-cancel-step { grid-column: 2; }
-#comandos .operation-actions { gap: 7px; }
-#comandos .operation-actions > div {
-  gap: 5px;
-  padding: 9px;
-  border-color: var(--command-line);
-  border-radius: 7px;
-  background: var(--command-inset);
-}
-#comandos .operation-actions > div:last-child { border-color: #7d5561; background: #392e39; }
-#comandos .operation-actions p { margin: 0; }
-#comandos .operation-actions .button { margin-top: auto; }
-#comandos .ota-interval-fields > div { display: grid; gap: 6px; }
 #comandos .command-history-card .command-run-list { margin: 0; }
 #comandos .command-overview :is(#command-live-text, #command-live-meta):empty { display: none; }
 #comandos .command-field-status { margin: 0; color: var(--muted); font-size: 12px; }
-#comandos .sensor-rows { list-style: none; margin: 0; padding: 0; }
-#comandos .sensor-rows li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--command-line);
-  min-width: 0;
-}
-#comandos .sensor-rows p { margin: 2px 0 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-#comandos .sensor-rows .button { flex: none; min-width: 78px; }
-#comandos #terminal-log-levels li { font-size: 12px; }
-#comandos .sensor-list {
-  display: grid;
-  align-items: start;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-#comandos .sensor-card, #comandos .sensor-bus {
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--command-line);
-  border-radius: 8px;
-  background: var(--command-inset);
-}
-#comandos .sensor-card {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px;
-  align-items: start;
-}
-#comandos .sensor-card > details:only-child { grid-column: 1 / -1; }
-#comandos .sensor-card > .sensor-facts:only-child { grid-column: 1 / -1; margin: 0; }
-#comandos .sensor-card > .sensor-facts:only-child > div:first-child { border-top: 0; }
-#comandos :is(.sensor-card, .sensor-bus) summary {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  cursor: pointer;
-  list-style: none;
-}
-#comandos :is(.sensor-card, .sensor-bus) summary::-webkit-details-marker { display: none; }
-#comandos :is(.sensor-card, .sensor-bus) summary::before { content: '›'; color: var(--command-accent); }
-#comandos :is(.sensor-card, .sensor-bus) details[open] > summary::before,
-#comandos .sensor-bus[open] > summary::before { transform: rotate(90deg); }
-#comandos .sensor-card summary > span:first-of-type { flex: 1; min-width: 0; }
-#comandos .sensor-card :is(strong, small) { display: block; overflow-wrap: anywhere; }
-#comandos .sensor-card small, #comandos .sensor-bus summary span { color: var(--muted); font-size: 11px; }
-#comandos .sensor-card .badge { padding: 3px 5px; font-size: 10px; }
-#comandos .sensor-bus { margin-block-start: 10px; }
-#comandos .sensor-bus summary span { margin-left: auto; }
-#comandos .sensor-facts { margin: 4px 0 0; }
-#comandos .sensor-facts > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-  gap: 6px;
-  padding: 5px 0;
-  border-top: 1px solid var(--command-line);
-  font-size: 11px;
-  overflow-wrap: anywhere;
-}
-#comandos .sensor-facts dt { color: var(--muted); }
-#comandos .sensor-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 #comandos .developer-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 #comandos .developer-tabs {
   display: grid;
@@ -403,14 +269,8 @@
   #comandos .command-card > summary span { font-size: 10px; }
   #comandos .page-heading .badge { max-width: 55%; white-space: normal; }
 }
-@media (min-width: 560px) {
-  #comandos .command-jump { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-}
 @media (min-width: 760px) {
-  #comandos .command-grid { gap: 24px; }
-  #comandos .sensor-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #comandos :is(.command-body, .fold-panel > .card, .fold-panel > .ap-grid) { padding: 13px 16px; }
-  #comandos .wifi-flow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
   #comandos .ota-action-layout {
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: end;
@@ -419,9 +279,6 @@
   #comandos .ota-authorize { grid-column: 2; grid-row: auto; padding: 0; border: 0; }
   #comandos .ota-authorize-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   #comandos .ota-cancel-step { grid-column: 3; }
-  #comandos .operation-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  #comandos .operation-actions > div:last-child { grid-column: auto; }
-  #comandos .ota-interval-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
   #comandos #master-queries .command-inline {

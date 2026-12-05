@@ -6,12 +6,12 @@
 #include "esp_err.h"
 
 enum class EventoSinalizacao : uint8_t {
-    Inicializacao,
     SistemaPronto,
-    OperacaoConfirmada,
     AvisoTemporario,
     FalhaCritica,
     LimparFalhaCritica,
+    TestarBuzzer,
+    TestarLeds,
 };
 
 enum class EstadoSinalizacao : uint8_t {
@@ -43,6 +43,9 @@ struct SituacaoSinalizacao {
 
 // Inicia uma tarefa leve: LEDs e melodias são atualizados sem esperas bloqueantes.
 esp_err_t servico_sinalizacao_iniciar();
+// Libera o buzzer depois de restaurar a configuração de volume.
+void servico_sinalizacao_liberar_som();
 esp_err_t servico_sinalizacao_notificar(EventoSinalizacao evento);
+esp_err_t servico_sinalizacao_testar_buzzer(uint32_t frequencia_hz, uint32_t duracao_ms);
 SituacaoSinalizacao servico_sinalizacao_obter_situacao();
 const char* servico_sinalizacao_nome_estado(EstadoSinalizacao estado);

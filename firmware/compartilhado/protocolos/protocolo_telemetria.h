@@ -25,6 +25,12 @@
 // Estado dinâmico dentro do campo de capacidades, válido se o bit acima estiver presente.
 #define ESTADO_SATELITE_OTA_EM_OBSERVACAO (1u << 7)
 #define CAPACIDADE_SATELITE_TELEMETRIA_SOC (1u << 8)
+#define CAPACIDADE_SATELITE_POTENCIA_FRACIONARIA (1u << 9)
+// A confirmação UART anuncia o progresso da etapa pós-OTA sem mudar o quadro.
+#define CAPACIDADE_SATELITE_OTA_PROGRESSO (1u << 10)
+#define ESTADO_SATELITE_OTA_VALIDANDO (1u << 11)
+#define SATELITE_OTA_PROGRESSO_DESLOCAMENTO 16u
+#define SATELITE_OTA_PROGRESSO_MASCARA 0x7fu
 
 #define TELEMETRIA_MPU_ATIVO (1u << 0)
 #define TELEMETRIA_MPU_CALIBRADO (1u << 1)
@@ -42,6 +48,10 @@
 #define TELEMETRIA_INA_ENERGIA_VALIDA (1u << 1)
 #define TELEMETRIA_INA_CARGA_VALIDA (1u << 2)
 #define TELEMETRIA_SOC_ESTIMADO (1u << 3)
+#define TELEMETRIA_ESTADO_INA_MASCARA 0x0Fu
+/* O bit alto distingue estimativa real disponível, inclusive 0 km, dos quadros antigos. */
+#define TELEMETRIA_AUTONOMIA_REAL_VALIDA 0x8000u
+#define TELEMETRIA_AUTONOMIA_DISTANCIA_MASCARA 0x7FFFu
 
 typedef enum {
     SATELITE_TELEMETRIA_DESCONHECIDO = 0,
@@ -82,7 +92,7 @@ typedef struct __attribute__((packed)) {
     uint16_t rumo_decimos_grau;
     uint16_t distancias_cm[8];
     int16_t potencia_w;
-    uint16_t autonomia_decimos_km;
+    uint16_t autonomia_decimos_km; /* No modo real, bit 15 indica estimativa disponível. */
     uint32_t percurso_metros;
     uint32_t odometro_metros;
     int16_t aceleracao_x_milesimos_g;
@@ -99,9 +109,28 @@ typedef struct __attribute__((packed)) {
     uint32_t ina_energia_mwh;
     int32_t ina_carga_mah;
     uint16_t ina_diagnostico;
-    uint8_t estado_ina;
+    uint8_t estado_ina; /* bits 0..3: INA/SOC; bits 4..7: fração assinada de potência em 1/16 W */
     uint16_t crc16;
 } pacote_telemetria_t;
+
+static inline float protocolo_telemetria_potencia_w(const pacote_telemetria_t *pacote)
+{
+    const int fracao = pacote->estado_ina >> 4;
+    return pacote->potencia_w + (fracao < 8 ? fracao : fracao - 16) / 16.0f;
+}
+
+/* Preserva watts inteiros para leitores v5 anteriores. A fração legada era zero. */
+static inline void protocolo_telemetria_definir_potencia(pacote_telemetria_t *pacote,
+                                                         int32_t potencia_em_16_avos)
+{
+    int32_t watts = potencia_em_16_avos / 16;
+    int fracao = (int)(potencia_em_16_avos % 16);
+    if (fracao >= 8) { ++watts; fracao -= 16; }
+    else if (fracao < -8) { --watts; fracao += 16; }
+    pacote->potencia_w = (int16_t)watts;
+    pacote->estado_ina = (uint8_t)((pacote->estado_ina & TELEMETRIA_ESTADO_INA_MASCARA) |
+                                  (((unsigned)fracao & 0x0Fu) << 4));
+}
 
 /* Resposta curta do satelite para medir o tempo de ida e volta. */
 typedef struct __attribute__((packed)) {
@@ -268,7 +297,8 @@ static inline int protocolo_telemetria_conteudo_valido(
            pacote->latitude_micrograus <= 90000000 &&
            pacote->longitude_micrograus >= -180000000 &&
            pacote->longitude_micrograus <= 180000000 &&
-           (pacote->estado_ina & (uint8_t)~0x0Fu) == 0u &&
+           ((pacote->estado_ina & (uint8_t)~TELEMETRIA_ESTADO_INA_MASCARA) == 0u ||
+            (pacote->estado_mpu & TELEMETRIA_ELETRICA_VALIDA) != 0u) &&
            ((pacote->estado_ina & TELEMETRIA_INA_PRESENTE) == 0u ||
             (pacote->estado_mpu & TELEMETRIA_ELETRICA_VALIDA) != 0u) &&
            ((pacote->estado_ina & TELEMETRIA_INA_PRESENTE) != 0u ||

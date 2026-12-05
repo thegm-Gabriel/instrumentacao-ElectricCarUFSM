@@ -15,8 +15,7 @@
 #include "nucleo/configuracao/tarefas.h"
 #include "nucleo/tempo.h"
 #include "servicos/manutencao/supervisao.h"
-#include "servicos/veiculo/aquisicao.h"
-#include "servicos/veiculo/simulador.h"
+#include "servicos/veiculo/telemetria_veiculo.h"
 
 namespace {
 constexpr char ETIQUETA[] = "servico_telemetria";
@@ -25,33 +24,30 @@ static_assert(
         configuracao::TAMANHO_MAXIMO_MENSAGEM_UART_ASSINCRONA,
     "O quadro de telemetria excede o limite da fila UART assincrona");
 
-uint16_t proxima_sequencia = 0;
 EstatisticasTelemetria estatisticas{};
-DadosTelemetriaVeiculo ultima_amostra_validada{};
-pacote_telemetria_t ultimo_pacote_validado{};
-bool pacote_validado_disponivel = false;
 portMUX_TYPE trava_estatisticas = portMUX_INITIALIZER_UNLOCKED;
-DadosTelemetriaVeiculo ultima_amostra_local{};
-bool amostra_local_disponivel = false;
-portMUX_TYPE trava_amostra_local = portMUX_INITIALIZER_UNLOCKED;
 TaskHandle_t tarefa_publicacao_handle = nullptr;
 ConsumidorAmostraTelemetria consumir_amostra_local = nullptr;
 uint32_t intervalo_durante_ota_ms =
     configuracao::INTERVALO_TELEMETRIA_OTA_PADRAO_MS;
-bool ota_satelite_ativa = false;
+bool enlace_disponivel = false;
 bool iniciado = false;
 
 struct MonitorConfirmacao {
     SateliteTelemetria satelite;
+    DestinoUart destino;
     const char* nome;
-    uint32_t instante_ultima_confirmacao_ms;
-    uint32_t ultimo_log_identidade_ms;
-    EstatisticasLinkTelemetria estatisticas;
+    uint32_t instante_ultima_confirmacao_ms = 0;
+    uint32_t ultimo_log_identidade_ms = 0;
+    EstatisticasLinkTelemetria estatisticas{};
+    pacote_telemetria_t ultimo_pacote{};
+    uint16_t proxima_sequencia = 0;
+    bool atualizando = false;
 };
 
 MonitorConfirmacao monitores[] = {
-    {SateliteTelemetria::Equipe, "equipe", 0, 0, {}},
-    {SateliteTelemetria::Visitantes, "visitantes", 0, 0, {}},
+    {SateliteTelemetria::Equipe, DestinoUart::Equipe, "equipe"},
+    {SateliteTelemetria::Visitantes, DestinoUart::Visitantes, "visitantes"},
 };
 
 MonitorConfirmacao* encontrar_monitor(SateliteTelemetria satelite) {
@@ -172,7 +168,7 @@ bool dados_validos(const DadosTelemetriaVeiculo& dados) {
     return true;
 }
 
-esp_err_t enviar_pacote(const DadosTelemetriaVeiculo& dados) {
+esp_err_t enviar_pacote(const DadosTelemetriaVeiculo& dados, unsigned destinos) {
     if (!dados_validos(dados)) {
         ESP_LOGE(ETIQUETA, "Pacote rejeitado: dados ausentes, não finitos ou fora da faixa");
         return ESP_ERR_INVALID_ARG;
@@ -184,8 +180,7 @@ esp_err_t enviar_pacote(const DadosTelemetriaVeiculo& dados) {
     pacote.versao = TELEMETRIA_VERSAO_PROTOCOLO;
     pacote.tipo = TELEMETRIA_TIPO_DADOS;
     pacote.tamanho_carga = TELEMETRIA_TAMANHO_CARGA_DADOS;
-    pacote.sequencia = proxima_sequencia++;
-    pacote.tempo_mestre_ms = tempo_monotonico::agora_ms32();
+    pacote.tempo_mestre_ms = static_cast<uint32_t>(dados.instante_amostra_us / 1000);
     pacote.tensao_adc_bruta = dados.tensao_adc_bruta;
     pacote.aceleracao_x = dados.aceleracao_x;
     pacote.aceleracao_y = dados.aceleracao_y;
@@ -221,9 +216,10 @@ esp_err_t enviar_pacote(const DadosTelemetriaVeiculo& dados) {
         pacote.distancias_cm[indice] =
             escalar_uint16(dados.distancias_cm[indice], 1.0f);
     }
-    pacote.potencia_w = escalar_int16(dados.potencia_w, 1.0f);
     pacote.autonomia_decimos_km =
         escalar_uint16(dados.autonomia_km, 10.0f);
+    if (!dados.simulado && dados.autonomia_valida)
+        pacote.autonomia_decimos_km |= TELEMETRIA_AUTONOMIA_REAL_VALIDA;
     pacote.percurso_metros = escalar_uint32(dados.percurso_km, 1000.0f);
     pacote.odometro_metros = escalar_uint32(dados.odometro_km, 1000.0f);
     pacote.aceleracao_x_milesimos_g =
@@ -264,9 +260,14 @@ esp_err_t enviar_pacote(const DadosTelemetriaVeiculo& dados) {
         }
     }
     if (dados.soc_estimado) pacote.estado_ina |= TELEMETRIA_SOC_ESTIMADO;
+    pacote.potencia_w = escalar_int16(dados.potencia_w, 1.0f);
     if (dados.mpu_ativo) pacote.estado_mpu |= TELEMETRIA_MPU_ATIVO;
-    if (dados.simulado || dados.eletrica_valida)
+    if (dados.simulado || dados.eletrica_valida) {
         pacote.estado_mpu |= TELEMETRIA_ELETRICA_VALIDA;
+        const auto potencia_em_16_avos = static_cast<int32_t>(
+            std::lround(std::clamp(dados.potencia_w, -32768.0f, 32767.0f) * 16.0f));
+        protocolo_telemetria_definir_potencia(&pacote, potencia_em_16_avos);
+    }
     if (dados.mpu_calibrado) pacote.estado_mpu |= TELEMETRIA_MPU_CALIBRADO;
     if (dados.eixo_longitudinal_compativel) {
         pacote.estado_mpu |= TELEMETRIA_MPU_EIXO_COMPATIVEL;
@@ -280,49 +281,46 @@ esp_err_t enviar_pacote(const DadosTelemetriaVeiculo& dados) {
         sentido_mpu << TELEMETRIA_MPU_SENTIDO_DESLOCAMENTO;
     pacote.estado_mpu |=
         dados.eixo_longitudinal_mpu << TELEMETRIA_MPU_EIXO_DESLOCAMENTO;
-    pacote.crc16 = protocolo_telemetria_calcular_crc16(&pacote);
-
-    esp_err_t erro;
-    if (dados.soc_estimado) {
-        const uint32_t agora_ms = tempo_monotonico::agora_ms32();
-        const uint32_t prazo_ms = std::max<uint32_t>(1000u, 3u * servico_telemetria_obter_intervalo_atual());
-        const auto confirma_soc = [agora_ms, prazo_ms](const MonitorConfirmacao& monitor) {
-            return monitor.instante_ultima_confirmacao_ms != 0 &&
-                agora_ms - monitor.instante_ultima_confirmacao_ms <= prazo_ms &&
-                (monitor.estatisticas.capacidades & CAPACIDADE_SATELITE_TELEMETRIA_SOC);
-        };
+    esp_err_t erro = ESP_OK;
+    pacote_telemetria_t ultimo_enviado{};
+    for (size_t i = 0; i < sizeof(monitores) / sizeof(monitores[0]); ++i) {
+        if (!(destinos & (1u << i))) continue;
+        auto& monitor = monitores[i];
+        const uint32_t prazo_ms = std::max<uint32_t>(1000u,
+            3u * servico_telemetria_obter_intervalo_atual(monitor.satelite));
         portENTER_CRITICAL(&trava_estatisticas);
-        const bool equipe_soc = confirma_soc(monitores[0]);
-        const bool visitantes_soc = confirma_soc(monitores[1]);
+        const uint32_t agora_ms = tempo_monotonico::agora_ms32();
+        const uint32_t suportados = monitor.instante_ultima_confirmacao_ms != 0 &&
+            agora_ms - monitor.instante_ultima_confirmacao_ms <= prazo_ms
+            ? monitor.estatisticas.capacidades : 0u;
         portEXIT_CRITICAL(&trava_estatisticas);
-        if (equipe_soc && visitantes_soc) {
-            erro = gerenciador_uart_enfileirar(DestinoUart::Todos, &pacote, sizeof(pacote));
-        } else {
-            // Quadros para firmware anterior preservam o byte de estado que ele valida.
-            auto legado = pacote;
-            legado.estado_ina &= static_cast<uint8_t>(~TELEMETRIA_SOC_ESTIMADO);
-            legado.carga_decimos_percentual = 0;
-            legado.crc16 = protocolo_telemetria_calcular_crc16(&legado);
-            if (!equipe_soc && !visitantes_soc) {
-                erro = gerenciador_uart_enfileirar(DestinoUart::Todos, &legado, sizeof(legado));
-            } else {
-                const esp_err_t erro_equipe = gerenciador_uart_enfileirar(
-                    DestinoUart::Equipe, equipe_soc ? &pacote : &legado, sizeof(pacote));
-                const esp_err_t erro_visitantes = gerenciador_uart_enfileirar(
-                    DestinoUart::Visitantes, visitantes_soc ? &pacote : &legado, sizeof(pacote));
-                erro = erro_equipe != ESP_OK ? erro_equipe : erro_visitantes;
-            }
+        auto quadro = pacote;
+        quadro.sequencia = monitor.proxima_sequencia++;
+        if (dados.soc_estimado && !(suportados & CAPACIDADE_SATELITE_TELEMETRIA_SOC)) {
+            quadro.estado_ina &= static_cast<uint8_t>(~TELEMETRIA_SOC_ESTIMADO);
+            quadro.carga_decimos_percentual = 0;
         }
-    } else {
-        erro = gerenciador_uart_enfileirar(DestinoUart::Todos, &pacote, sizeof(pacote));
+        // Preserve o SOC mesmo sem suporte aos bits de potência fracionária.
+        if (!(suportados & CAPACIDADE_SATELITE_POTENCIA_FRACIONARIA)) {
+            quadro.estado_ina &= TELEMETRIA_ESTADO_INA_MASCARA;
+            quadro.potencia_w = escalar_int16(dados.potencia_w, 1.0f);
+        }
+        quadro.crc16 = protocolo_telemetria_calcular_crc16(&quadro);
+        ultimo_enviado = quadro;
+        const esp_err_t envio = gerenciador_uart_publicar_telemetria(
+            monitor.destino, &quadro, sizeof(quadro));
+        // A consulta de diagnóstico mantém os dados completos do Mestre.
+        pacote.sequencia = quadro.sequencia;
+        pacote.crc16 = protocolo_telemetria_calcular_crc16(&pacote);
+        portENTER_CRITICAL(&trava_estatisticas);
+        monitor.ultimo_pacote = pacote;
+        portEXIT_CRITICAL(&trava_estatisticas);
+        if (erro == ESP_OK) erro = envio;
     }
 
     portENTER_CRITICAL(&trava_estatisticas);
-    ultima_amostra_validada = dados;
-    ultimo_pacote_validado = pacote;
-    pacote_validado_disponivel = true;
-    estatisticas.ultima_sequencia = pacote.sequencia;
-    estatisticas.ultimo_crc16 = pacote.crc16;
+    estatisticas.ultima_sequencia = ultimo_enviado.sequencia;
+    estatisticas.ultimo_crc16 = ultimo_enviado.crc16;
     estatisticas.pacotes_gerados++;
     if (erro != ESP_OK) {
         estatisticas.pacotes_com_falha++;
@@ -339,61 +337,66 @@ void avancar_prazo(int64_t& prazo_ms, int64_t agora_ms, uint32_t intervalo_ms) {
 
 void tarefa_publicacao(void*) {
     (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    DadosTelemetriaVeiculo amostra{};
+    struct PrazoEnvio {
+        int64_t proximo_ms;
+        int64_t ultimo_ms;
+        uint32_t intervalo_ms;
+    };
+    constexpr size_t quantidade_satelites = sizeof(monitores) / sizeof(monitores[0]);
     int64_t ultimo_log_erro_envio_ms = -5000;
-    int64_t proximo_envio_ms = tempo_monotonico::agora_ms();
-    int64_t proximo_registro_ms = proximo_envio_ms;
-    int64_t ultimo_envio_ms = proximo_envio_ms;
-    uint32_t intervalo_envio_ms = servico_telemetria_obter_intervalo_atual();
+    int64_t proximo_retrato_ms = tempo_monotonico::agora_ms();
+    PrazoEnvio prazos[quantidade_satelites];
+    for (auto& prazo : prazos) {
+        prazo = {proximo_retrato_ms, proximo_retrato_ms, configuracao::INTERVALO_TELEMETRIA_MS};
+    }
     while (true) {
         const int64_t agora_ms = tempo_monotonico::agora_ms();
-        const uint32_t intervalo_atual = servico_telemetria_obter_intervalo_atual();
-        if (intervalo_atual != intervalo_envio_ms) {
-            intervalo_envio_ms = intervalo_atual;
-            proximo_envio_ms = ultimo_envio_ms + intervalo_envio_ms;
+        int64_t proximo_despertar_ms = proximo_retrato_ms;
+        unsigned destinos = 0;
+        portENTER_CRITICAL(&trava_estatisticas);
+        const bool transmitir = enlace_disponivel;
+        portEXIT_CRITICAL(&trava_estatisticas);
+        if (transmitir) {
+            for (size_t i = 0; i < quantidade_satelites; ++i) {
+                auto& prazo = prazos[i];
+                const auto intervalo = servico_telemetria_obter_intervalo_atual(monitores[i].satelite);
+                if (prazo.intervalo_ms != intervalo) {
+                    prazo.intervalo_ms = intervalo;
+                    prazo.proximo_ms = prazo.ultimo_ms + intervalo;
+                }
+                if (agora_ms >= prazo.proximo_ms) destinos |= 1u << i;
+                proximo_despertar_ms = std::min(proximo_despertar_ms, prazo.proximo_ms);
+            }
         }
-        const bool enviar = agora_ms >= proximo_envio_ms;
-        const bool registrar = configuracao::HABILITAR_REGISTRO_TELEMETRIA &&
-                               agora_ms >= proximo_registro_ms;
-        if (!enviar && !registrar) {
-            const int64_t prazo_ms = configuracao::HABILITAR_REGISTRO_TELEMETRIA
-                ? std::min(proximo_envio_ms, proximo_registro_ms) : proximo_envio_ms;
+        const bool ciclo_local = agora_ms >= proximo_retrato_ms;
+        if (destinos == 0 && !ciclo_local) {
             const auto ticks = static_cast<TickType_t>(
-                ((prazo_ms - agora_ms) * configTICK_RATE_HZ + 999) / 1000);
+                ((proximo_despertar_ms - agora_ms) * configTICK_RATE_HZ + 999) / 1000);
             (void)ulTaskNotifyTake(pdTRUE, ticks);
             continue;
         }
-        servico_supervisao_alimentar(ModuloSupervisionado::TarefaTelemetria);
-        if (servico_simulador_telemetria_esta_ativo()) {
-            if (!amostra.simulado) amostra = {};
-            const esp_err_t erro = servico_simulador_telemetria_gerar(&amostra);
-            if (erro != ESP_OK) {
-                ESP_LOGE(ETIQUETA, "Falha no simulador de telemetria: %s",
-                         esp_err_to_name(erro));
-            }
-        } else {
-            amostra = servico_aquisicao_obter_amostra_real();
-        }
+        const auto amostra = telemetria_veiculo::atualizar();
 
-        if (registrar) {
-            consumir_amostra_local(amostra);
-            avancar_prazo(proximo_registro_ms, agora_ms,
+        if (ciclo_local) {
+            if (configuracao::HABILITAR_REGISTRO_TELEMETRIA) consumir_amostra_local(amostra);
+            avancar_prazo(proximo_retrato_ms, agora_ms,
                           configuracao::INTERVALO_REGISTRO_TELEMETRIA_MS);
         }
-        if (enviar) {
-            const esp_err_t erro_envio = enviar_pacote(amostra);
+        if (destinos != 0) {
+            const esp_err_t erro_envio = enviar_pacote(amostra, destinos);
             if (erro_envio != ESP_OK && agora_ms - ultimo_log_erro_envio_ms >= 5000) {
                 ESP_LOGW(ETIQUETA, "Telemetria não enviada: %s",
                          esp_err_to_name(erro_envio));
                 ultimo_log_erro_envio_ms = agora_ms;
             }
-            ultimo_envio_ms = agora_ms;
-            avancar_prazo(proximo_envio_ms, agora_ms, intervalo_envio_ms);
+            for (size_t i = 0; i < quantidade_satelites; ++i) {
+                if (!(destinos & (1u << i))) continue;
+                auto& prazo = prazos[i];
+                prazo.ultimo_ms = agora_ms;
+                avancar_prazo(prazo.proximo_ms, agora_ms, prazo.intervalo_ms);
+            }
         }
-        portENTER_CRITICAL(&trava_amostra_local);
-        ultima_amostra_local = amostra;
-        amostra_local_disponivel = true;
-        portEXIT_CRITICAL(&trava_amostra_local);
+        servico_supervisao_alimentar(ModuloSupervisionado::TarefaTelemetria);
     }
 }
 
@@ -431,7 +434,7 @@ esp_err_t recuperar_tarefa_publicacao() {
 
 esp_err_t servico_telemetria_iniciar() {
     if (iniciado) return ESP_OK;
-    const esp_err_t erro = servico_simulador_telemetria_iniciar();
+    const esp_err_t erro = telemetria_veiculo::iniciar();
     if (erro != ESP_OK) return erro;
     iniciado = true;
     ESP_LOGI(ETIQUETA,
@@ -439,17 +442,28 @@ esp_err_t servico_telemetria_iniciar() {
     return ESP_OK;
 }
 
+void servico_telemetria_habilitar_enlace() {
+    portENTER_CRITICAL(&trava_estatisticas);
+    enlace_disponivel = true;
+    portEXIT_CRITICAL(&trava_estatisticas);
+    if (tarefa_publicacao_handle != nullptr) xTaskNotifyGive(tarefa_publicacao_handle);
+}
+
 esp_err_t servico_telemetria_iniciar_publicacao(ConsumidorAmostraTelemetria consumidor) {
     if (consumidor == nullptr) return ESP_ERR_INVALID_ARG;
-    if (!iniciado) return ESP_ERR_INVALID_STATE;
-    esp_err_t erro = criar_tarefa_publicacao();
-    if (erro != ESP_OK) return erro;
-
+    if (!iniciado || tarefa_publicacao_handle != nullptr) return ESP_ERR_INVALID_STATE;
+    // O primeiro ciclo da tarefa pode executar assim que ela é criada.
     consumir_amostra_local = consumidor;
+    esp_err_t erro = criar_tarefa_publicacao();
+    if (erro != ESP_OK) {
+        consumir_amostra_local = nullptr;
+        return erro;
+    }
+
     const auto modulo = ModuloSupervisionado::TarefaTelemetria;
     erro = servico_supervisao_registrar(
         modulo, "tarefa de telemetria",
-        configuracao::INTERVALO_TELEMETRIA_OTA_MAXIMO_MS +
+        configuracao::INTERVALO_REGISTRO_TELEMETRIA_MS +
             configuracao::MARGEM_SUPERVISAO_TELEMETRIA_MS,
         recuperar_tarefa_publicacao);
     if (erro == ESP_OK) {
@@ -459,6 +473,7 @@ esp_err_t servico_telemetria_iniciar_publicacao(ConsumidorAmostraTelemetria cons
     if (erro != ESP_OK) {
         vTaskDelete(tarefa_publicacao_handle);
         tarefa_publicacao_handle = nullptr;
+        consumir_amostra_local = nullptr;
         return erro;
     }
     xTaskNotifyGive(tarefa_publicacao_handle);
@@ -486,27 +501,16 @@ EstatisticasTelemetria servico_telemetria_obter_estatisticas() {
     return copia;
 }
 
-bool servico_telemetria_obter_ultima_amostra_local(DadosTelemetriaVeiculo& dados) {
-    portENTER_CRITICAL(&trava_amostra_local);
-    dados = ultima_amostra_local;
-    const bool disponivel = amostra_local_disponivel;
-    portEXIT_CRITICAL(&trava_amostra_local);
-    return disponivel;
-}
-
-DadosTelemetriaVeiculo servico_telemetria_obter_ultima_amostra_validada() {
-    portENTER_CRITICAL(&trava_estatisticas);
-    const DadosTelemetriaVeiculo copia = ultima_amostra_validada;
-    portEXIT_CRITICAL(&trava_estatisticas);
-    return copia;
-}
-
-bool servico_telemetria_obter_ultimo_pacote_validado(pacote_telemetria_t& pacote) {
-    portENTER_CRITICAL(&trava_estatisticas);
-    pacote = ultimo_pacote_validado;
-    const bool disponivel = pacote_validado_disponivel;
-    portEXIT_CRITICAL(&trava_estatisticas);
-    return disponivel;
+bool servico_telemetria_obter_ultimo_pacote_validado(DestinoUart destino,
+                                                    pacote_telemetria_t& pacote) {
+    for (const auto& monitor : monitores) {
+        if (monitor.destino != destino) continue;
+        portENTER_CRITICAL(&trava_estatisticas);
+        pacote = monitor.ultimo_pacote;
+        portEXIT_CRITICAL(&trava_estatisticas);
+        return pacote.inicio_1 == TELEMETRIA_INICIO_1;
+    }
+    return false;
 }
 
 EstatisticasLinkTelemetria servico_telemetria_obter_estatisticas_link(
@@ -514,8 +518,8 @@ EstatisticasLinkTelemetria servico_telemetria_obter_estatisticas_link(
     EstatisticasLinkTelemetria copia{};
     const MonitorConfirmacao* monitor = encontrar_monitor(satelite);
     if (monitor == nullptr) return copia;
-    const uint32_t agora_ms = tempo_monotonico::agora_ms32();
     portENTER_CRITICAL(&trava_estatisticas);
+    const uint32_t agora_ms = tempo_monotonico::agora_ms32();
     copia = monitor->estatisticas;
     copia.idade_ultima_confirmacao_ms = monitor->instante_ultima_confirmacao_ms == 0
         ? UINT32_MAX : agora_ms - monitor->instante_ultima_confirmacao_ms;
@@ -532,6 +536,7 @@ esp_err_t servico_telemetria_definir_intervalo_durante_ota(
     portENTER_CRITICAL(&trava_estatisticas);
     intervalo_durante_ota_ms = intervalo_ms;
     portEXIT_CRITICAL(&trava_estatisticas);
+    if (tarefa_publicacao_handle != nullptr) xTaskNotifyGive(tarefa_publicacao_handle);
     ESP_LOGI(ETIQUETA, "Durante OTA, telemetria a cada %lu ms",
              static_cast<unsigned long>(intervalo_ms));
     return ESP_OK;
@@ -544,21 +549,25 @@ uint32_t servico_telemetria_obter_intervalo_durante_ota() {
     return intervalo;
 }
 
-uint32_t servico_telemetria_obter_intervalo_atual() {
+uint32_t servico_telemetria_obter_intervalo_atual(SateliteTelemetria satelite) {
+    const auto* monitor = encontrar_monitor(satelite);
     portENTER_CRITICAL(&trava_estatisticas);
-    const uint32_t intervalo = ota_satelite_ativa
+    const uint32_t intervalo = monitor != nullptr && monitor->atualizando
         ? intervalo_durante_ota_ms
         : static_cast<uint32_t>(configuracao::INTERVALO_TELEMETRIA_MS);
     portEXIT_CRITICAL(&trava_estatisticas);
     return intervalo;
 }
 
-void servico_telemetria_definir_ota_satelite_ativa(bool ativa) {
+void servico_telemetria_definir_ota_satelite_ativa(DestinoUart destino, bool ativa) {
     uint32_t intervalo = configuracao::INTERVALO_TELEMETRIA_MS;
     portENTER_CRITICAL(&trava_estatisticas);
-    ota_satelite_ativa = ativa;
+    for (auto& monitor : monitores) {
+        if (monitor.destino == destino) monitor.atualizando = ativa;
+    }
     if (ativa) intervalo = intervalo_durante_ota_ms;
     portEXIT_CRITICAL(&trava_estatisticas);
+    if (tarefa_publicacao_handle != nullptr) xTaskNotifyGive(tarefa_publicacao_handle);
     ESP_LOGI(ETIQUETA, "%s: intervalo de telemetria=%lu ms",
              ativa ? "OTA de satélite ativa" : "OTA de satélite encerrada",
              static_cast<unsigned long>(intervalo));

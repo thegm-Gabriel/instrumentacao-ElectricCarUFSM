@@ -1,10 +1,13 @@
 // Implementa as rotas HTTP e publica a telemetria recebida.
 #include "servicos/servidor_web.h"
 
+#include <math.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "nucleo/configuracao.h"
 #include "servicos/diagnostico_sistema.h"
@@ -27,13 +30,59 @@
 #include "servicos/ota_satelite.h"
 
 static const char *TAG = "servidor_web";
-// Cada chamada usa uma tarefa de 8 KiB; uma vaga exclusiva preserva as acoes.
+static httpd_handle_t servidor_http;
+static atomic_bool servidor_http_pronto;
 static SemaphoreHandle_t vagas_api_mestre_consultas;
 static SemaphoreHandle_t vaga_api_mestre_acao;
 static SemaphoreHandle_t vaga_api_mestre_parada;
+static SemaphoreHandle_t vaga_api_arquivos_sd;
 static StaticSemaphore_t memoria_vaga_api_mestre_parada;
-// Cada consulta ocupa uma pilha de 8 KiB. Ações e parada têm vagas próprias.
+static StaticTask_t memoria_tarefa_api_mestre_parada;
+static TaskHandle_t tarefa_api_mestre_parada;
+static httpd_req_t *requisicao_api_mestre_parada;
+#define PILHA_API_MESTRE_BYTES 8192
 #define MAXIMO_CONSULTAS_MESTRE_SIMULTANEAS 1
+_Alignas(portBYTE_ALIGNMENT) static StackType_t pilha_api_mestre_parada[
+    PILHA_API_MESTRE_BYTES / sizeof(StackType_t)];
+
+static bool host_do_painel(httpd_req_t *req)
+{
+    char host[sizeof(WIFI_IP_AP_TEXTO ":80")];
+    return httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) == ESP_OK &&
+           (strcmp(host, WIFI_IP_AP_TEXTO) == 0 ||
+            strcmp(host, WIFI_IP_AP_TEXTO ":80") == 0);
+}
+
+static bool requisicao_local(httpd_req_t *req)
+{
+    if (!host_do_painel(req)) return false;
+    if (req->method != HTTP_POST) return true;
+
+    char origem[sizeof(URL_IP_LOCAL_BASE ":80")];
+    const esp_err_t erro = httpd_req_get_hdr_value_str(req, "Origin", origem, sizeof(origem));
+    if (erro == ESP_OK)
+        return strcmp(origem, URL_IP_LOCAL_BASE) == 0 ||
+               strcmp(origem, URL_IP_LOCAL_BASE ":80") == 0;
+    if (erro != ESP_ERR_NOT_FOUND) return false;
+
+    // Clientes locais sem cabeçalhos de navegador continuam compatíveis.
+    char sitio[16];
+    const esp_err_t erro_sitio =
+        httpd_req_get_hdr_value_str(req, "Sec-Fetch-Site", sitio, sizeof(sitio));
+    return erro_sitio == ESP_ERR_NOT_FOUND ||
+           (erro_sitio == ESP_OK && strcmp(sitio, "same-origin") == 0);
+}
+
+static esp_err_t rejeitar_origem(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "403 Forbidden");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(req, "{\"ok\":false,\"erro\":\"Use o endereco local do painel.\"}");
+}
+
+static esp_err_t responder_redirecionamento_cativo(httpd_req_t *requisicao,
+                                                   httpd_err_code_t codigo);
 
 static esp_err_t receber_corpo_texto(httpd_req_t *requisicao, char *corpo,
                                      size_t capacidade)
@@ -56,6 +105,7 @@ static esp_err_t receber_corpo_texto(httpd_req_t *requisicao, char *corpo,
 
 static esp_err_t responder_clientes_wifi(httpd_req_t *requisicao)
 {
+    if (!requisicao_local(requisicao)) return rejeitar_origem(requisicao);
     situacao_clientes_wifi_t situacao;
     const esp_err_t erro = gerenciador_wifi_obter_clientes(&situacao);
     if (erro != ESP_OK) return httpd_resp_send_err(requisicao,
@@ -83,6 +133,7 @@ static esp_err_t responder_clientes_wifi(httpd_req_t *requisicao)
 
 static esp_err_t responder_limite_wifi(httpd_req_t *requisicao)
 {
+    if (!requisicao_local(requisicao)) return rejeitar_origem(requisicao);
     char corpo[128];
     if (requisicao->content_len == 0 ||
         receber_corpo_texto(requisicao, corpo, sizeof(corpo)) != ESP_OK)
@@ -108,6 +159,7 @@ static esp_err_t responder_limite_wifi(httpd_req_t *requisicao)
 
 static esp_err_t responder_desconexao_wifi(httpd_req_t *requisicao)
 {
+    if (!requisicao_local(requisicao)) return rejeitar_origem(requisicao);
     char corpo[128];
     if (requisicao->content_len == 0 ||
         receber_corpo_texto(requisicao, corpo, sizeof(corpo)) != ESP_OK)
@@ -133,33 +185,57 @@ static esp_err_t responder_desconexao_wifi(httpd_req_t *requisicao)
     return httpd_resp_send(requisicao, "{\"ok\":true}", HTTPD_RESP_USE_STRLEN);
 }
 
+static bool aceita_gzip(httpd_req_t *req)
+{
+    char cabecalho[128];
+    if (httpd_req_get_hdr_value_str(req, "Accept-Encoding", cabecalho,
+                                    sizeof(cabecalho)) != ESP_OK) return false;
+    char *restante;
+    for (char *item = strtok_r(cabecalho, ",", &restante); item != NULL;
+         item = strtok_r(NULL, ",", &restante)) {
+        item += strspn(item, " \t");
+        const size_t tamanho = strcspn(item, " \t;");
+        if (tamanho != 4 || strncasecmp(item, "gzip", tamanho) != 0) continue;
+        const char *parametro = item + tamanho;
+        parametro += strspn(parametro, " \t");
+        if (*parametro == '\0') return true;
+        if (*parametro != ';') return false;
+        ++parametro;
+        parametro += strspn(parametro, " \t");
+        if (strncasecmp(parametro, "q=", 2) != 0) return false;
+        char *fim;
+        const float qualidade = strtof(parametro + 2, &fim);
+        return qualidade > 0 && qualidade <= 1 && fim[strspn(fim, " \t")] == '\0';
+    }
+    return false;
+}
+
 static esp_err_t responder_painel(httpd_req_t *requisicao)
 {
-    ESP_LOGI(TAG, "Recebido GET / do cliente");
+    if (!host_do_painel(requisicao))
+        return responder_redirecionamento_cativo(requisicao, HTTPD_404_NOT_FOUND);
+    const bool gzip = aceita_gzip(requisicao);
     httpd_resp_set_hdr(requisicao, "Cache-Control", "no-store, max-age=0");
+    httpd_resp_set_hdr(requisicao, "Vary", "Accept-Encoding");
+    httpd_resp_set_hdr(requisicao, "X-Frame-Options", "DENY");
+    httpd_resp_set_hdr(requisicao, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_type(requisicao, "text/html; charset=utf-8");
-    const esp_err_t erro = httpd_resp_send(
-        requisicao, PAGINA_WEB, HTTPD_RESP_USE_STRLEN);
-    if (erro != ESP_OK) {
-        ESP_LOGW(TAG, "Falha ao enviar a página principal: %s",
-                 esp_err_to_name(erro));
-    }
+    if (gzip) httpd_resp_set_hdr(requisicao, "Content-Encoding", "gzip");
+    const esp_err_t erro = httpd_resp_send(requisicao,
+        gzip ? PAGINA_WEB_GZIP : PAGINA_WEB,
+        gzip ? (ssize_t)PAGINA_WEB_GZIP_TAMANHO : HTTPD_RESP_USE_STRLEN);
+    if (erro != ESP_OK)
+        ESP_LOGW(TAG, "Falha ao enviar a página (%s): %s",
+                 gzip ? "gzip" : "HTML", esp_err_to_name(erro));
     return erro;
 }
 
-static esp_err_t responder_painel_equipe(httpd_req_t *requisicao)
+static esp_err_t responder_logo(httpd_req_t *requisicao)
 {
-    httpd_resp_set_hdr(requisicao, "Cache-Control", "no-store, max-age=0");
-    httpd_resp_set_type(requisicao, "text/html; charset=utf-8");
-    return httpd_resp_send(requisicao, PAGINA_WEB, HTTPD_RESP_USE_STRLEN);
-}
-
-static esp_err_t responder_mestre_pagina(httpd_req_t *requisicao)
-{
-    httpd_resp_set_hdr(requisicao, "Cache-Control", "no-store, max-age=0");
-    httpd_resp_set_type(requisicao, "text/html; charset=utf-8");
-    return httpd_resp_send(requisicao, PAGINA_WEB,
-                           HTTPD_RESP_USE_STRLEN);
+    if (!requisicao_local(requisicao)) return rejeitar_origem(requisicao);
+    httpd_resp_set_type(requisicao, "image/png");
+    httpd_resp_set_hdr(requisicao, "Cache-Control", "public, max-age=86400");
+    return httpd_resp_send(requisicao, LOGO_WEB_PNG, (ssize_t)LOGO_WEB_PNG_TAMANHO);
 }
 
 static void escapar_texto_json(char *destino, size_t capacidade,
@@ -188,6 +264,7 @@ static codigo_comando_t localizar_consulta_mestre(const char *consulta)
     if (strcmp(consulta, "versao") == 0) return COMANDO_OBTER_VERSAO;
     if (strcmp(consulta, "saude") == 0) return COMANDO_OBTER_SAUDE;
     if (strcmp(consulta, "telemetria") == 0) return COMANDO_OBTER_TELEMETRIA;
+    if (strcmp(consulta, "consumo_veiculo") == 0) return COMANDO_OBTER_CONSUMO_VEICULO;
     if (strcmp(consulta, "uart") == 0) return COMANDO_OBTER_ESTADO_UART;
     if (strcmp(consulta, "ota") == 0) return COMANDO_OBTER_ESTADO_OTA;
     if (strcmp(consulta, "wifi") == 0) return COMANDO_OBTER_ESTADO_WIFI;
@@ -201,6 +278,8 @@ static codigo_comando_t localizar_consulta_mestre(const char *consulta)
         return COMANDO_OBTER_TAREFAS_MESTRE;
     if (strcmp(consulta, "configuracao") == 0)
         return COMANDO_OBTER_CONFIGURACAO_MESTRE;
+    if (strcmp(consulta, "registro_autonomia") == 0)
+        return COMANDO_REGISTRO_AUTONOMIA;
     if (strcmp(consulta, "sincronizacao") == 0)
         return COMANDO_OBTER_ESTADO_SINCRONIZACAO;
     if (strcmp(consulta, "simulador") == 0)
@@ -244,6 +323,7 @@ static codigo_comando_t localizar_consulta_mestre(const char *consulta)
         strcmp(consulta, "parada_remota") == 0 ||
         strcmp(consulta, "parada_emergencia") == 0 ||
         strcmp(consulta, "ajuste_desenvolvedor") == 0 ||
+        strcmp(consulta, "testar_saida") == 0 ||
         strcmp(consulta, "alternar_relatorios") == 0 ||
         strcmp(consulta, "zerar_percurso") == 0 ||
         strcmp(consulta, "sincronizar_google") == 0 ||
@@ -287,6 +367,8 @@ static bool comando_exige_confirmacao(codigo_comando_t comando)
 
 static acao_mestre_t localizar_acao_mestre(const char *consulta)
 {
+    if (strcmp(consulta, "testar_saida") == 0)
+        return ACAO_MESTRE_TESTAR_SAIDA;
     if (strcmp(consulta, "sensores") == 0)
         return ACAO_MESTRE_DEFINIR_SENSOR;
     if (strcmp(consulta, "wifi_restaurar_politica") == 0)
@@ -366,6 +448,44 @@ static char *proximo_campo(char **cursor)
     return campo;
 }
 
+static bool preparar_registro_autonomia(char *corpo, solicitacao_registro_autonomia_t *pedido)
+{
+    char *cursor = corpo;
+    const char *acao = proximo_campo(&cursor);
+    if (strcmp(acao, "parar") == 0) {
+        pedido->operacao = AUTONOMIA_PARAR;
+        return cursor == NULL;
+    }
+    if (strcmp(acao, "encerrar") == 0) {
+        if (!cursor || strlen(cursor) >= sizeof(pedido->nome)) return false;
+        strcpy(pedido->nome, cursor);
+        pedido->operacao = AUTONOMIA_FECHAR_ENSAIO;
+        return autonomia_nome_valido(pedido->nome);
+    }
+    if (strcmp(acao, "gravar") == 0) pedido->operacao = AUTONOMIA_GRAVAR_SESSAO;
+    else if (strcmp(acao, "adicionar") == 0) pedido->operacao = AUTONOMIA_ADICIONAR_CICLO;
+    else if (strcmp(acao, "iniciar") == 0) pedido->operacao = AUTONOMIA_INICIAR;
+    else return false;
+    const char *nome = proximo_campo(&cursor);
+    uint32_t tipo, piso, duracao, distancia;
+    if (!nome || strlen(nome) >= sizeof(pedido->nome) ||
+        !converter_uint32(proximo_campo(&cursor), &tipo) || !autonomia_tipo_teste_valido(tipo) ||
+        !converter_uint32(proximo_campo(&cursor), &piso) || piso > AUTONOMIA_OUTRO_PISO ||
+        !converter_uint32(proximo_campo(&cursor), &duracao) ||
+        !converter_uint32(proximo_campo(&cursor), &distancia)) return false;
+    const char *condutor = proximo_campo(&cursor);
+    if (!condutor || strlen(condutor) >= sizeof(pedido->condutor) || !cursor ||
+        strlen(cursor) >= sizeof(pedido->observacao)) return false;
+    pedido->tipo = (uint8_t)tipo;
+    pedido->piso = (uint8_t)piso;
+    pedido->duracao_s = duracao;
+    pedido->distancia_m = distancia;
+    strcpy(pedido->nome, nome);
+    strcpy(pedido->condutor, condutor);
+    strcpy(pedido->observacao, cursor);
+    return autonomia_configuracao_valida(pedido);
+}
+
 static bool preparar_acao_mestre(const char *consulta, char *corpo,
                                  solicitacao_acao_mestre_t *solicitacao)
 {
@@ -381,6 +501,26 @@ static bool preparar_acao_mestre(const char *consulta, char *corpo,
         return true;
     }
     switch ((acao_mestre_t)solicitacao->acao) {
+        case ACAO_MESTRE_TESTAR_SAIDA:
+            if (!converter_uint32(proximo_campo(&cursor), &valor) ||
+                valor < TESTE_SAIDA_BUZZER || valor > TESTE_SAIDA_DAC)
+                return false;
+            campo = proximo_campo(&cursor);
+            if (campo == NULL || !campo[0] || strlen(campo) >= sizeof(solicitacao->texto))
+                return false;
+            solicitacao->alvo = (uint8_t)valor;
+            if (cursor != NULL) {
+                uint32_t frequencia_hz, duracao_ms;
+                if (valor != TESTE_SAIDA_BUZZER ||
+                    !converter_uint32(proximo_campo(&cursor), &frequencia_hz) ||
+                    !converter_uint32(proximo_campo(&cursor), &duracao_ms) ||
+                    cursor != NULL || !teste_buzzer_parametros_validos(frequencia_hz, duracao_ms))
+                    return false;
+                solicitacao->valor = frequencia_hz;
+                solicitacao->valor_2 = duracao_ms;
+            }
+            strcpy(solicitacao->texto, campo);
+            return true;
         case ACAO_MESTRE_DEFINIR_AJUSTE_DESENVOLVEDOR:
             if (!converter_uint32(proximo_campo(&cursor), &valor) || valor >= AJUSTES_DESENVOLVEDOR_TOTAL)
                 return false;
@@ -395,14 +535,17 @@ static bool preparar_acao_mestre(const char *consulta, char *corpo,
             return true;
         case ACAO_MESTRE_DEFINIR_SENSOR:
             if (!converter_uint32(proximo_campo(&cursor), &valor) ||
-                (valor > SENSOR_MESTRE_TEMPERATURA_ESP && valor != SENSOR_MESTRE_TODOS))
+                (valor > SENSOR_MESTRE_OLED && valor != SENSOR_MESTRE_TODOS))
                 return false;
             solicitacao->alvo = (uint8_t)valor;
             campo = proximo_campo(&cursor);
-            if (campo == NULL || cursor != NULL ||
-                (strcmp(campo, "0") != 0 && strcmp(campo, "1") != 0))
+            if (campo == NULL || (strcmp(campo, "0") != 0 && strcmp(campo, "1") != 0) ||
+                (cursor && (!sensor_mestre_afeta_tracao(solicitacao->alvo) || !*cursor ||
+                            strchr(cursor, '\n') || strchr(cursor, '\r') ||
+                            strlen(cursor) >= sizeof(solicitacao->texto))))
                 return false;
             solicitacao->valor = (uint32_t)(campo[0] - '0');
+            if (cursor) strcpy(solicitacao->texto, cursor);
             return true;
         case ACAO_MESTRE_RESTAURAR_POLITICA_WIFI:
             campo = proximo_campo(&cursor);
@@ -588,7 +731,7 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
         return enviar_json_comando(requisicao, "400 Bad Request",
                                    "{\"ok\":false,\"erro\":\"consulta desconhecida\"}");
     }
-    const bool acao = comando == COMANDO_AJUSTAR_RADIO_SATELITE
+    const bool acao = comando == COMANDO_AJUSTAR_RADIO_SATELITE || comando == COMANDO_REGISTRO_AUTONOMIA
         ? requisicao->method == HTTP_POST : comando_exige_confirmacao(comando);
     if ((acao && requisicao->method != HTTP_POST) ||
         (!acao && requisicao->method != HTTP_GET)) {
@@ -606,11 +749,21 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
     solicitacao_consulta_satelite_t solicitacao_satelite = {0};
     solicitacao_gestao_wifi_satelite_t solicitacao_wifi_satelite = {0};
     solicitacao_radio_satelite_t solicitacao_radio = {0};
+    solicitacao_registro_autonomia_t solicitacao_autonomia = {0};
     uint8_t inicio_tarefas = 0;
     const uint8_t formato_controle_remoto = CONTROLE_REMOTO_FORMATO;
+    const uint8_t formato_sensores = COMANDO_FORMATO_SENSORES_COM_DISPOSITIVOS;
     char corpo[256] = {0};
     TickType_t tempo_limite = pdMS_TO_TICKS(1500);
-    if (comando == COMANDO_AJUSTAR_RADIO_SATELITE) {
+    if (comando == COMANDO_REGISTRO_AUTONOMIA && acao) {
+        if (receber_corpo_texto(requisicao, corpo, sizeof(corpo)) != ESP_OK ||
+            strlen(corpo) != requisicao->content_len ||
+            !preparar_registro_autonomia(corpo, &solicitacao_autonomia))
+            return enviar_json_comando(requisicao, "400 Bad Request",
+                "{\"ok\":false,\"erro\":\"Confira o arquivo, o condutor e os parâmetros do teste.\"}");
+        carga_solicitacao = &solicitacao_autonomia;
+        tamanho_carga_solicitacao = sizeof(solicitacao_autonomia);
+    } else if (comando == COMANDO_AJUSTAR_RADIO_SATELITE) {
         solicitacao_radio.alvo = strcmp(consulta, "satelite_equipe_radio") == 0
             ? NO_COMANDO_EQUIPE : NO_COMANDO_VISITANTES;
         solicitacao_radio.alterar = acao;
@@ -675,7 +828,9 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
                 SOLICITACAO_ACAO_CONFIRMACAO_SINCRONIZACAO_DETALHADA;
         carga_solicitacao = &solicitacao_acao;
         tamanho_carga_solicitacao = sizeof(solicitacao_acao);
-        if (solicitacao_acao.acao ==
+        if (solicitacao_acao.acao == ACAO_MESTRE_TESTAR_SAIDA) {
+            tempo_limite = pdMS_TO_TICKS(3500);
+        } else if (solicitacao_acao.acao ==
                 ACAO_MESTRE_CONECTAR_REDE_WIFI_PREPARADA ||
             solicitacao_acao.acao == ACAO_MESTRE_CONECTAR_REDE_WIFI_SALVA ||
             solicitacao_acao.acao ==
@@ -685,6 +840,9 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             // A política do mestre permite sessões Wi-Fi de até 180 s.
             tempo_limite = pdMS_TO_TICKS(185000);
         }
+    } else if (comando == COMANDO_OBTER_SENSORES_MESTRE) {
+        carga_solicitacao = &formato_sensores;
+        tamanho_carga_solicitacao = sizeof(formato_sensores);
     } else if (comando == COMANDO_OBTER_CONTROLE_REMOTO) {
         carga_solicitacao = &formato_controle_remoto;
         tamanho_carga_solicitacao = sizeof(formato_controle_remoto);
@@ -763,18 +921,23 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             &informacoes);
     }
     if (erro == ESP_OK && resultado == RESPOSTA_COMANDO_CARGA_INVALIDA &&
-        comando == COMANDO_OBTER_CONTROLE_REMOTO) {
-        const uint8_t formato_rearme = CONTROLE_REMOTO_FORMATO_REARME;
+        comando == COMANDO_OBTER_SENSORES_MESTRE) {
         tamanho_resposta = 0;
-        erro = servico_comandos_satelite_solicitar_detalhado(
-            comando, &formato_rearme, sizeof(formato_rearme), resposta, sizeof(resposta), &tamanho_resposta,
-            &resultado, tempo_limite, &informacoes);
-        if (erro == ESP_OK && resultado == RESPOSTA_COMANDO_CARGA_INVALIDA) {
-            // Antes do formato 7, o Mestre aceita a consulta sem carga.
+        erro = servico_comandos_satelite_solicitar_detalhado(comando, NULL, 0, resposta,
+            sizeof(resposta), &tamanho_resposta, &resultado, tempo_limite, &informacoes);
+    }
+    if (erro == ESP_OK && resultado == RESPOSTA_COMANDO_CARGA_INVALIDA &&
+        comando == COMANDO_OBTER_CONTROLE_REMOTO) {
+        const uint8_t formatos[] = {CONTROLE_REMOTO_FORMATO_CORTE_RELE, CONTROLE_REMOTO_FORMATO_DAC,
+                                    CONTROLE_REMOTO_FORMATO_REARME, 0};
+        for (size_t i = 0; i < sizeof(formatos); ++i) {
+            const uint8_t formato = formatos[i];
             tamanho_resposta = 0;
             erro = servico_comandos_satelite_solicitar_detalhado(
-                comando, NULL, 0, resposta, sizeof(resposta), &tamanho_resposta,
+                comando, formato ? &formato : NULL, formato ? sizeof(formato) : 0,
+                resposta, sizeof(resposta), &tamanho_resposta,
                 &resultado, tempo_limite, &informacoes);
+            if (erro != ESP_OK || resultado != RESPOSTA_COMANDO_CARGA_INVALIDA) break;
         }
     }
     if (erro != ESP_OK) {
@@ -829,6 +992,34 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             (unsigned long)informacoes.duracao_ms,
             (unsigned long)informacoes.duracao_ms,
             (unsigned long)dados.tempo_ativo_ms);
+    } else if (comando == COMANDO_REGISTRO_AUTONOMIA &&
+               tamanho_resposta == sizeof(resposta_registro_autonomia_t)) {
+        resposta_registro_autonomia_t dados;
+        memcpy(&dados, resposta, sizeof(dados));
+        dados.arquivo[sizeof(dados.arquivo) - 1] = '\0';
+        char nome[2 * sizeof(dados.arquivo) + 1];
+        escapar_texto_json(nome, sizeof(nome), dados.arquivo);
+        const bool fechado = dados.estado == AUTONOMIA_ENSAIO_FECHADO;
+        const float valores[] = {dados.distancia_km, dados.consumo_medio_wh_km, dados.soc_consumido_pp,
+            dados.corrente_media_a, dados.tensao_media_v, dados.carga_liquida_ah, dados.energia_liquida_wh,
+            dados.velocidade_maxima_kmh, dados.tempo_eletrico_valido_s,
+            fechado ? dados.velocidade_media_consolidada_kmh : NAN};
+        char numeros[sizeof(valores) / sizeof(valores[0])][32];
+        for (size_t i = 0; i < sizeof(valores) / sizeof(valores[0]); ++i) {
+            if (isfinite(valores[i])) snprintf(numeros[i], sizeof(numeros[i]), "%.6f", (double)valores[i]);
+            else strcpy(numeros[i], "null");
+        }
+        tamanho = snprintf(json, sizeof(json),
+            "{\"ok\":true,\"estado\":%u,\"motivo\":%u,\"cartao_disponivel\":%s,"
+            "\"arquivo\":\"%s\",\"tempo_ms\":%lu,\"amostras\":%lu,\"ciclo\":%lu,"
+            "\"duracao_s\":%lu,\"distancia_m\":%lu,\"distancia_km\":%s,\"consumo_medio_wh_km\":%s,"
+            "\"soc_consumido_pp\":%s,\"corrente_media_a\":%s,\"tensao_media_v\":%s,\"carga_liquida_ah\":%s,"
+            "\"energia_liquida_wh\":%s,\"velocidade_maxima_kmh\":%s,\"tempo_eletrico_valido_s\":%s,\"velocidade_media_kmh\":%s}",
+            (unsigned)dados.estado, (unsigned)dados.motivo,
+            dados.cartao_disponivel ? "true" : "false", nome,
+            (unsigned long)dados.tempo_ms, (unsigned long)dados.amostras, (unsigned long)dados.ciclo,
+            (unsigned long)dados.duracao_s, fechado ? 0UL : (unsigned long)dados.distancia_m,
+            numeros[0], numeros[1], numeros[2], numeros[3], numeros[4], numeros[5], numeros[6], numeros[7], numeros[8], numeros[9]);
     } else if (comando == COMANDO_OBTER_VERSAO &&
                tamanho_resposta == sizeof(resposta_comando_versao_t)) {
         resposta_comando_versao_t dados;
@@ -920,16 +1111,27 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
         if (tamanho >= 0 && tamanho < (int)sizeof(json))
             tamanho += snprintf(json + tamanho, sizeof(json) - (size_t)tamanho, "]}");
     } else if (comando == COMANDO_OBTER_SENSORES_MESTRE) {
-        resposta_sensores_mestre_t dados;
-        if (tamanho_resposta != sizeof(dados) || resposta[0] != COMANDO_FORMATO_SENSORES_MESTRE)
+        resposta_sensores_mestre_t dados = {0};
+        const bool legado = tamanho_resposta == RESPOSTA_SENSORES_MESTRE_TAMANHO_LEGADO &&
+            resposta[0] == COMANDO_FORMATO_SENSORES_MESTRE;
+        const bool com_dispositivos = tamanho_resposta == sizeof(dados) &&
+            resposta[0] == COMANDO_FORMATO_SENSORES_COM_DISPOSITIVOS;
+        if (!legado && !com_dispositivos)
             return enviar_json_comando(requisicao, "502 Bad Gateway",
                 "{\"ok\":false,\"erro\":\"formato de sensores não suportado\"}");
-        memcpy(&dados, resposta, sizeof(dados));
+        memcpy(&dados, resposta, tamanho_resposta);
+        if (legado && dados.controle_permitido) dados.pausaveis = (1u << SENSOR_MESTRE_OLED) - 1u;
+        const bool adc_amostrado =
+            (dados.validos & (COMANDO_SENSORES_ADC_AMOSTRADO | (1u << SENSOR_MESTRE_ADC))) != 0;
+        dados.validos &= ~COMANDO_SENSORES_ADC_AMOSTRADO;
+        char adc_bruto[sizeof("65535")] = "null";
+        if (adc_amostrado) snprintf(adc_bruto, sizeof(adc_bruto), "%u", (unsigned)dados.adc_bruto);
         tamanho = snprintf(json, sizeof(json),
             "{\"ok\":true,\"consulta\":\"sensores\",\"comando\":%u,\"solicitacao\":%lu,"
             "\"resultado\":0,\"tentativas\":%u,\"duracao_ms\":%lu,"
             "\"versao_formato\":%u,\"ativos\":%u,\"validos\":%u,\"controle_permitido\":%s,"
-            "\"adc_bruto\":%u,\"acelerometro_bruto\":[%d,%d,%d],\"giroscopio_bruto\":[%d,%d,%d],"
+            "\"pausaveis\":%u,\"oled\":{\"endereco\":%u,\"erros\":%lu,\"ultimo_erro\":%ld},"
+            "\"adc_bruto\":%s,\"acelerometro_bruto\":[%d,%d,%d],\"giroscopio_bruto\":[%d,%d,%d],"
             "\"temperatura_mpu_c\":%.2f,\"temperatura_esp_c\":%.2f,"
             "\"esquerda\":{\"contagem\":%llu,\"velocidade_kmh\":%.2f},"
             "\"direita\":{\"contagem\":%llu,\"velocidade_kmh\":%.2f},"
@@ -941,7 +1143,9 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             (unsigned)informacoes.tentativas, (unsigned long)informacoes.duracao_ms,
             (unsigned)dados.versao_formato, (unsigned)dados.ativos,
             (unsigned)dados.validos, dados.controle_permitido ? "true" : "false",
-            (unsigned)dados.adc_bruto,
+            (unsigned)dados.pausaveis, (unsigned)dados.oled_endereco,
+            (unsigned long)dados.oled_erros, (long)dados.oled_ultimo_erro,
+            adc_bruto,
             dados.acelerometro_bruto[0], dados.acelerometro_bruto[1], dados.acelerometro_bruto[2],
             dados.giroscopio_bruto[0], dados.giroscopio_bruto[1], dados.giroscopio_bruto[2],
             (double)dados.temperatura_mpu_c, dados.temperatura_esp_centesimos / 100.0,
@@ -1038,6 +1242,18 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             (unsigned)dados.tensao_adc_bruta,
             dados.velocidade_centesimos_kmh / 100.0,
             dados.carga_decimos_percentual / 10.0);
+    } else if (comando == COMANDO_OBTER_CONSUMO_VEICULO) {
+        if (tamanho_resposta != sizeof(resposta_consumo_veiculo_t))
+            return enviar_json_comando(requisicao, "502 Bad Gateway",
+                "{\"ok\":false,\"erro\":\"Formato de consumo incompatível\"}");
+        resposta_consumo_veiculo_t dados;
+        memcpy(&dados, resposta, sizeof(dados));
+        char consumo[48] = "null";
+        if (dados.valido && isfinite(dados.consumo_medio_wh_km))
+            snprintf(consumo, sizeof(consumo), "%.3f", dados.consumo_medio_wh_km);
+        tamanho = snprintf(json, sizeof(json),
+            "{\"ok\":true,\"tempo_mestre_ms\":%lu,\"simulado\":%s,\"consumo_medio_wh_km\":%s}",
+            (unsigned long)dados.tempo_mestre_ms, dados.simulado ? "true" : "false", consumo);
     } else if (comando == COMANDO_OBTER_ESTADO_UART &&
                tamanho_resposta == sizeof(resposta_comando_uart_t)) {
         resposta_comando_uart_t dados;
@@ -1077,13 +1293,20 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
         escapar_texto_json(equipe_disponivel, sizeof(equipe_disponivel), dados.versao_equipe_disponivel);
         escapar_texto_json(visitantes_atual, sizeof(visitantes_atual), dados.versao_visitantes_atual);
         escapar_texto_json(visitantes_disponivel, sizeof(visitantes_disponivel), dados.versao_visitantes_disponivel);
+        char progresso_equipe[8] = "null", progresso_visitantes[8] = "null";
+        if (dados.progresso_equipe_decimos <= 1000)
+            snprintf(progresso_equipe, sizeof(progresso_equipe), "%.1f",
+                     dados.progresso_equipe_decimos / 10.0);
+        if (dados.progresso_visitantes_decimos <= 1000)
+            snprintf(progresso_visitantes, sizeof(progresso_visitantes), "%.1f",
+                     dados.progresso_visitantes_decimos / 10.0);
         tamanho = snprintf(json, sizeof(json),
             "{\"ok\":true,\"consulta\":\"ota\",\"comando\":%u,\"solicitacao\":%lu,"
             "\"resultado\":0,\"tentativas\":%u,\"duracao_ms\":%lu,\"formato\":%u,"
             "\"estado\":%u,\"alvo\":%u,\"falhas\":%lu,\"verificacoes\":%lu,"
             "\"mestre\":{\"estado\":%u,\"progresso_percentual\":%.1f,\"versao_atual\":\"%s\",\"versao_disponivel\":\"%s\"},"
-            "\"equipe\":{\"estado\":%u,\"progresso_percentual\":%.1f,\"versao_atual\":\"%s\",\"versao_disponivel\":\"%s\"},"
-            "\"visitantes\":{\"estado\":%u,\"progresso_percentual\":%.1f,\"versao_atual\":\"%s\",\"versao_disponivel\":\"%s\"}}",
+            "\"equipe\":{\"estado\":%u,\"progresso_percentual\":%s,\"versao_atual\":\"%s\",\"versao_disponivel\":\"%s\"},"
+            "\"visitantes\":{\"estado\":%u,\"progresso_percentual\":%s,\"versao_atual\":\"%s\",\"versao_disponivel\":\"%s\"}}",
             (unsigned)comando, (unsigned long)informacoes.identificador,
             (unsigned)informacoes.tentativas,
             (unsigned long)informacoes.duracao_ms,
@@ -1092,10 +1315,9 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             (unsigned long)dados.verificacoes, (unsigned)dados.estado_mestre,
             dados.progresso_mestre_decimos / 10.0, mestre_atual, mestre_disponivel,
             (unsigned)dados.estado_equipe,
-            dados.progresso_equipe_decimos / 10.0, equipe_atual, equipe_disponivel,
+            progresso_equipe, equipe_atual, equipe_disponivel,
             (unsigned)dados.estado_visitantes,
-            dados.progresso_visitantes_decimos / 10.0,
-            visitantes_atual, visitantes_disponivel);
+            progresso_visitantes, visitantes_atual, visitantes_disponivel);
     } else if (comando == COMANDO_OBTER_ESTADO_OTA &&
                tamanho_resposta == sizeof(resposta_comando_ota_t)) {
         resposta_comando_ota_t dados;
@@ -1189,40 +1411,53 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
         resposta_ajustes_desenvolvedor_extras_t extras;
         uint16_t tamanho_extras = 0;
         codigo_resposta_comando_t resultado_extras = RESPOSTA_COMANDO_TIMEOUT;
-        const uint8_t formato_extras = AJUSTES_EXTRAS_FORMATO_COM_LED;
-        esp_err_t erro_extras = servico_comandos_satelite_solicitar_detalhado(
-            COMANDO_OBTER_AJUSTES_DESENVOLVEDOR_EXTRAS, &formato_extras, sizeof(formato_extras),
-            (uint8_t*)&extras, sizeof(extras), &tamanho_extras, &resultado_extras,
-            tempo_limite, &informacoes);
-        if (erro_extras == ESP_OK && resultado_extras == RESPOSTA_COMANDO_CARGA_INVALIDA) {
+        const uint8_t formatos_extras[] = {AJUSTES_EXTRAS_FORMATO_COM_MARCHAS,
+                                           AJUSTES_EXTRAS_FORMATO_COM_AUTONOMIA,
+                                           AJUSTES_EXTRAS_FORMATO_COM_ARMAMENTO,
+                                           AJUSTES_EXTRAS_FORMATO_COM_LED, 0};
+        esp_err_t erro_extras = ESP_FAIL;
+        for (size_t i = 0; i < sizeof(formatos_extras); ++i) {
+            const uint8_t formato = formatos_extras[i];
             erro_extras = servico_comandos_satelite_solicitar_detalhado(
-                COMANDO_OBTER_AJUSTES_DESENVOLVEDOR_EXTRAS, NULL, 0,
+                COMANDO_OBTER_AJUSTES_DESENVOLVEDOR_EXTRAS,
+                formato ? &formato : NULL, formato ? sizeof(formato) : 0,
                 (uint8_t*)&extras, sizeof(extras), &tamanho_extras, &resultado_extras,
                 tempo_limite, &informacoes);
+            if (erro_extras != ESP_OK || resultado_extras != RESPOSTA_COMANDO_CARGA_INVALIDA) break;
         }
         if (erro_extras == ESP_OK && resultado_extras == RESPOSTA_COMANDO_OK &&
-            (tamanho_extras == sizeof(extras) || tamanho_extras == AJUSTES_EXTRAS_TAMANHO_LEGADO)) {
+            (tamanho_extras == sizeof(extras) || tamanho_extras == AJUSTES_EXTRAS_TAMANHO_COM_AUTONOMIA ||
+             tamanho_extras == AJUSTES_EXTRAS_TAMANHO_COM_ARMAMENTO ||
+             tamanho_extras == AJUSTES_EXTRAS_TAMANHO_COM_LED || tamanho_extras == AJUSTES_EXTRAS_TAMANHO_LEGADO)) {
             for (size_t i = 0; i < tamanho_extras / sizeof(extras.valores[0]) &&
                  tamanho >= 0 && (size_t)tamanho < sizeof(json); ++i)
                 tamanho += snprintf(json + tamanho, sizeof(json) - (size_t)tamanho, ",%ld",
                                     (long)extras.valores[i]);
+        } else if (erro_extras != ESP_OK || (resultado_extras != RESPOSTA_COMANDO_NAO_SUPORTADO &&
+                                            resultado_extras != RESPOSTA_COMANDO_CARGA_INVALIDA)) {
+            return enviar_json_comando(requisicao, "502 Bad Gateway",
+                "{\"ok\":false,\"erro\":\"O Mestre não confirmou os ajustes adicionais\"}");
         }
         if (tamanho >= 0 && (size_t)tamanho < sizeof(json))
             tamanho += snprintf(json + tamanho, sizeof(json) - (size_t)tamanho, "]}");
     } else if (comando == COMANDO_OBTER_CONTROLE_REMOTO) {
         const bool atual = tamanho_resposta == sizeof(estado_controle_remoto_t) &&
             resposta[0] == CONTROLE_REMOTO_FORMATO;
+        const bool com_corte_rele = tamanho_resposta == CONTROLE_REMOTO_TAMANHO_CORTE_RELE &&
+            resposta[0] == CONTROLE_REMOTO_FORMATO_CORTE_RELE;
+        const bool com_dac = tamanho_resposta == CONTROLE_REMOTO_TAMANHO_DAC &&
+            resposta[0] == CONTROLE_REMOTO_FORMATO_DAC;
         const bool com_rearme = tamanho_resposta == CONTROLE_REMOTO_TAMANHO_REARME &&
             resposta[0] == CONTROLE_REMOTO_FORMATO_REARME;
         const bool legado = tamanho_resposta == CONTROLE_REMOTO_TAMANHO_LEGADO &&
             resposta[0] == CONTROLE_REMOTO_FORMATO_LEGADO;
-        if (!atual && !com_rearme && !legado)
+        if (!atual && !com_corte_rele && !com_dac && !com_rearme && !legado)
             return enviar_json_comando(requisicao, "502 Bad Gateway",
                 "{\"ok\":false,\"erro\":\"formato de controle remoto incompatível\"}");
         estado_controle_remoto_t dados = {0};
         memcpy(&dados, resposta, tamanho_resposta);
         char rearme_restante[11] = "null";
-        if (atual || com_rearme)
+        if (atual || com_corte_rele || com_dac || com_rearme)
             snprintf(rearme_restante, sizeof(rearme_restante), "%lu",
                 (unsigned long)dados.rearme_restante_ms);
         tamanho = snprintf(json, sizeof(json),
@@ -1235,10 +1470,12 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             "\"reversao_solicitada\":%s,\"reversao_acionar_solicitado\":%s,"
             "\"reversao_permitida\":%s,\"rearme_restante_ms\":%s,"
             "\"estado_operacao\":%u,\"bloqueios\":%u,"
+            "\"ultimo_corte_rele\":%lu,"
             "\"acelerador_maximo_decimos_percentual\":%u,"
             "\"acelerador_lido_decimos_percentual\":%u,"
             "\"acelerador_permitido_decimos_percentual\":%u,"
             "\"velocidade_maxima_centesimos_kmh\":%lu,"
+            "\"teto_velocidade_centesimos_kmh\":%lu,"
             "\"velocidade_medida_centesimos_kmh\":%lu,\"aceleracao_medida_milesimos_ms2\":%ld,"
             "\"parada_restante_ms\":%lu,\"amostra_pedal_restante_ms\":%lu,"
             "\"revisao\":%lu,\"alterado_em_ms\":%lu,"
@@ -1250,7 +1487,7 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             "\"ota_em_andamento\":%s,"
             "\"dac_zero_confirmado\":%s}",
             dados.formato, dados.atuacao_habilitada ? "true" : "false",
-            atual ? (dados.dac_isolado_habilitado ? "true" : "false") : "null",
+            (atual || com_corte_rele || com_dac) ? (dados.dac_isolado_habilitado ? "true" : "false") : "null",
             dados.faixa_marcha_solicitada, dados.faixa_marcha_fisica,
             dados.faixa_marcha_maxima,
             dados.parada_solicitada ? "true" : "false",
@@ -1261,10 +1498,12 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             dados.reversao_acionar_solicitado ? "true" : "false",
             dados.reversao_permitida ? "true" : "false", rearme_restante,
             dados.estado_operacao, dados.bloqueios,
+            (unsigned long)dados.ultimo_corte_rele,
             dados.acelerador_maximo_decimos_percentual,
             dados.acelerador_lido_decimos_percentual,
             dados.acelerador_permitido_decimos_percentual,
             (unsigned long)dados.velocidade_maxima_centesimos_kmh,
+            (unsigned long)(atual ? dados.teto_velocidade_centesimos_kmh : dados.velocidade_maxima_centesimos_kmh),
             (unsigned long)dados.velocidade_medida_centesimos_kmh,
             (long)dados.aceleracao_medida_milesimos_ms2,
             (unsigned long)dados.parada_restante_ms,
@@ -1311,7 +1550,7 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             "\"solicitacao\":%lu,\"resultado\":0,\"tentativas\":%u,"
             "\"duracao_ms\":%lu,\"formato\":%u,\"iniciado\":%s,"
             "\"cartao_disponivel\":%s,\"em_andamento\":%s,"
-            "\"aguardando_confirmacao\":%s,"
+            "\"aguardando_confirmacao\":%s,\"falha_log_sd\":%s,"
             "\"sincronizacoes_iniciadas\":%lu,\"sincronizacoes_finalizadas\":%lu,"
             "\"arquivos_pendentes\":%lu,\"arquivos_upload_total\":%lu,"
             "\"arquivos_upload_concluidos\":%lu,"
@@ -1334,6 +1573,7 @@ static esp_err_t processar_mestre_api(httpd_req_t *requisicao)
             (dados.indicadores & SINCRONIZACAO_MESTRE_CARTAO_DISPONIVEL) ? "true" : "false",
             (dados.indicadores & SINCRONIZACAO_MESTRE_EM_ANDAMENTO) ? "true" : "false",
             (dados.indicadores & SINCRONIZACAO_MESTRE_AGUARDANDO_CONFIRMACAO) ? "true" : "false",
+            (dados.indicadores & SINCRONIZACAO_MESTRE_FALHA_LOG_SD) ? "true" : "false",
             (unsigned long)dados.sincronizacoes_iniciadas,
             (unsigned long)dados.sincronizacoes_finalizadas,
             (unsigned long)dados.arquivos_pendentes,
@@ -1556,18 +1796,38 @@ static SemaphoreHandle_t vaga_mestre_api(httpd_req_t *requisicao)
     return vaga_api_mestre_acao;
 }
 
-static void tarefa_responder_mestre_api(void *argumento)
+static void concluir_requisicao_mestre_api(httpd_req_t *requisicao,
+                                          SemaphoreHandle_t vaga)
 {
-    httpd_req_t *requisicao = (httpd_req_t *)argumento;
-    SemaphoreHandle_t vagas = vaga_mestre_api(requisicao);
     (void)processar_mestre_api(requisicao);
     httpd_req_async_handler_complete(requisicao);
-    xSemaphoreGive(vagas);
+    xSemaphoreGive(vaga);
+}
+
+static void tarefa_responder_mestre_api(void *argumento)
+{
+    httpd_req_t *requisicao = argumento;
+    concluir_requisicao_mestre_api(requisicao, vaga_mestre_api(requisicao));
     vTaskDelete(NULL);
+}
+
+static void tarefa_responder_parada_mestre(void *argumento)
+{
+    (void)argumento;
+    for (;;) {
+        if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) == 0) continue;
+        httpd_req_t *requisicao = requisicao_api_mestre_parada;
+        requisicao_api_mestre_parada = NULL;
+        concluir_requisicao_mestre_api(requisicao, vaga_api_mestre_parada);
+    }
 }
 
 static esp_err_t responder_mestre_api(httpd_req_t *requisicao)
 {
+    if (!requisicao_local(requisicao)) return rejeitar_origem(requisicao);
+    if (!atomic_load(&servidor_http_pronto))
+        return enviar_json_comando(requisicao, "503 Service Unavailable",
+            "{\"ok\":false,\"erro\":\"servidor iniciando\"}");
     SemaphoreHandle_t vagas = vaga_mestre_api(requisicao);
     if (xSemaphoreTake(vagas, 0) != pdTRUE)
         return enviar_json_comando(requisicao, "503 Service Unavailable",
@@ -1579,8 +1839,14 @@ static esp_err_t responder_mestre_api(httpd_req_t *requisicao)
         xSemaphoreGive(vagas);
         return erro;
     }
-    if (xTaskCreate(tarefa_responder_mestre_api, "api_mestre", 8192,
-                    requisicao_assincrona, vagas == vaga_api_mestre_parada ? 6 : 4, NULL) != pdPASS) {
+    if (vagas == vaga_api_mestre_parada) {
+        // A vaga só é liberada depois que a tarefa conclui a requisição.
+        requisicao_api_mestre_parada = requisicao_assincrona;
+        xTaskNotifyGive(tarefa_api_mestre_parada);
+        return ESP_OK;
+    }
+    if (xTaskCreate(tarefa_responder_mestre_api, "api_mestre", PILHA_API_MESTRE_BYTES,
+                    requisicao_assincrona, 4, NULL) != pdPASS) {
         (void)enviar_json_comando(
             requisicao_assincrona, "503 Service Unavailable",
             "{\"ok\":false,\"erro\":\"sem recursos para processar comando\"}");
@@ -1591,12 +1857,307 @@ static esp_err_t responder_mestre_api(httpd_req_t *requisicao)
     return ESP_OK;
 }
 
+#define ARQUIVOS_SD_POR_PAGINA 6u
+#define TEMPO_LEITURA_ARQUIVO_SD_MS 1500u
+
+static codigo_resposta_comando_t solicitar_arquivo_sd(codigo_comando_t comando,
+    const void *pedido, uint16_t tamanho, void *resposta, size_t capacidade, uint16_t *recebidos)
+{
+    const bool leitura = comando == COMANDO_LER_ARQUIVO_SD || comando == COMANDO_LER_ARQUIVO_SD_RAPIDO;
+    const TickType_t prazo = pdMS_TO_TICKS(leitura ? TEMPO_LEITURA_ARQUIVO_SD_MS :
+        comando == COMANDO_CATALOGO_ARQUIVOS_SD ? 2000 : 450);
+    codigo_resposta_comando_t codigo = RESPOSTA_COMANDO_TIMEOUT;
+    const unsigned limite = leitura ? 6 : 4;
+    for (unsigned tentativa = 0; tentativa < limite; ++tentativa) {
+        const esp_err_t erro = servico_comandos_satelite_solicitar_detalhado(
+            comando, pedido, tamanho, resposta, capacidade, recebidos, &codigo, prazo, NULL);
+        if (erro == ESP_ERR_TIMEOUT) codigo = RESPOSTA_COMANDO_TIMEOUT;
+        else if (erro != ESP_OK) codigo = RESPOSTA_COMANDO_ERRO_INTERNO;
+        if (comando == COMANDO_LIMPAR_CARTAO_SD) break;
+        if (codigo != RESPOSTA_COMANDO_OCUPADO && !(leitura &&
+            (codigo == RESPOSTA_COMANDO_TIMEOUT || codigo == RESPOSTA_COMANDO_ERRO_INTERNO))) break;
+        if (tentativa + 1 < limite) vTaskDelay(pdMS_TO_TICKS(50u * (tentativa + 1)));
+    }
+    return codigo;
+}
+
+static esp_err_t responder_erro_arquivo_sd(httpd_req_t *req, codigo_resposta_comando_t codigo)
+{
+    switch (codigo) {
+        case RESPOSTA_COMANDO_NEGADO:
+            return enviar_json_comando(req, "403 Forbidden", "{\"erro\":\"Permissão recusada pelo Mestre.\"}");
+        case RESPOSTA_COMANDO_NAO_SUPORTADO:
+            return enviar_json_comando(req, "501 Not Implemented", "{\"erro\":\"Firmware do Mestre sem exportação de arquivos.\"}");
+        case RESPOSTA_COMANDO_OCUPADO:
+            return enviar_json_comando(req, "503 Service Unavailable", "{\"erro\":\"Cartão SD indisponível ou ocupado.\"}");
+        case RESPOSTA_COMANDO_CARGA_INVALIDA:
+            return enviar_json_comando(req, "404 Not Found", "{\"erro\":\"Arquivo indisponível. Atualize a lista.\"}");
+        case RESPOSTA_COMANDO_TIMEOUT:
+            return enviar_json_comando(req, "504 Gateway Timeout", "{\"erro\":\"O Mestre não respondeu a tempo.\"}");
+        default:
+            return enviar_json_comando(req, "502 Bad Gateway", "{\"erro\":\"Falha na leitura do cartão SD.\"}");
+    }
+}
+
+static esp_err_t listar_arquivos_sd(httpd_req_t *req, solicitacao_arquivo_sd_t *pedido, bool recentes)
+{
+    char json[1024] = "{\"arquivos\":[";
+    size_t usados = strlen(json);
+    unsigned exibidos = 0;
+    bool tem_mais = false;
+    bool fim = false;
+    bool legado = false;
+    while (!fim && !tem_mais) {
+        resposta_catalogo_arquivo_sd_t pagina = {0};
+        uint16_t recebidos = 0;
+        codigo_resposta_comando_t codigo;
+        if (!legado) {
+            if (recentes) {
+                const solicitacao_catalogo_arquivo_sd_t ordenado = {*pedido, ARQUIVOS_SD_MAIS_RECENTES};
+                codigo = solicitar_arquivo_sd(COMANDO_CATALOGO_ARQUIVOS_SD,
+                    &ordenado, sizeof(ordenado), &pagina, sizeof(pagina), &recebidos);
+                if (exibidos == 0 && (codigo == RESPOSTA_COMANDO_CARGA_INVALIDA ||
+                                     codigo == RESPOSTA_COMANDO_NAO_SUPORTADO)) {
+                    recentes = false;
+                    continue;
+                }
+            } else {
+                codigo = solicitar_arquivo_sd(COMANDO_CATALOGO_ARQUIVOS_SD,
+                    pedido, sizeof(*pedido), &pagina, sizeof(pagina), &recebidos);
+            }
+            if (codigo == RESPOSTA_COMANDO_NAO_SUPORTADO) {
+                if (pedido->nome[0] != '\0')
+                    return enviar_json_comando(req, "501 Not Implemented",
+                        "{\"erro\":\"Atualize o Mestre para usar a busca por nome.\"}");
+                legado = true;
+                continue;
+            }
+        } else {
+            codigo = solicitar_arquivo_sd(COMANDO_LISTAR_ARQUIVO_SD, pedido, sizeof(*pedido),
+                &pagina.itens[0].arquivo, sizeof(pagina.itens[0].arquivo), &recebidos);
+        }
+        if (codigo != RESPOSTA_COMANDO_OK) return responder_erro_arquivo_sd(req, codigo);
+        if (recebidos != (legado ? sizeof(resposta_item_arquivo_sd_t) : sizeof(pagina)))
+            return responder_erro_arquivo_sd(req, RESPOSTA_COMANDO_ERRO_INTERNO);
+        for (unsigned i = 0; i < (legado ? 1u : ARQUIVO_SD_ITENS_POR_CONSULTA); ++i) {
+            const item_catalogo_arquivo_sd_t item = pagina.itens[i];
+            if (!memchr(item.arquivo.nome, 0, sizeof(item.arquivo.nome)))
+                return responder_erro_arquivo_sd(req, RESPOSTA_COMANDO_ERRO_INTERNO);
+            if (item.arquivo.nome[0] == '\0') {
+                fim = true;
+                break;
+            }
+            if (exibidos == ARQUIVOS_SD_POR_PAGINA) {
+                tem_mais = true;
+                break;
+            }
+            char nome[ARQUIVO_SD_NOME_MAX * 2u];
+            escapar_texto_json(nome, sizeof(nome), item.arquivo.nome);
+            const int escritos = snprintf(json + usados, sizeof(json) - usados,
+                "%s{\"nome\":\"%s\",\"bytes\":%lu,\"modificado_em_s\":%lu}",
+                exibidos ? "," : "", nome, (unsigned long)item.arquivo.tamanho,
+                (unsigned long)item.modificado_em_s);
+            if (escritos < 0 || (size_t)escritos >= sizeof(json) - usados - 48)
+                return responder_erro_arquivo_sd(req, RESPOSTA_COMANDO_ERRO_INTERNO);
+            usados += (size_t)escritos;
+            ++exibidos;
+            ++pedido->posicao;
+        }
+    }
+    snprintf(json + usados, sizeof(json) - usados, "],\"mais\":%s,\"ordem\":\"%s\"}",
+        tem_mais ? "true" : "false", recentes ? "recentes" : "cartao");
+    return enviar_json_comando(req, NULL, json);
+}
+
+static esp_err_t baixar_arquivo_sd(httpd_req_t *req, solicitacao_arquivo_sd_t *pedido, bool com_crc)
+{
+    const size_t cabecalho = offsetof(resposta_trecho_rapido_arquivo_sd_t, bytes);
+    codigo_comando_t comando = COMANDO_LER_ARQUIVO_SD_RAPIDO;
+    uint32_t tamanho = 0;
+    uint32_t crc = 0;
+    bool iniciou = false;
+    char lote[1024];
+    char disposicao[ARQUIVO_SD_NOME_MAX + 32u], total[16];
+    size_t usados = 0;
+    do {
+        resposta_trecho_rapido_arquivo_sd_t trecho;
+        uint16_t recebidos = 0;
+        codigo_resposta_comando_t codigo = solicitar_arquivo_sd(comando,
+            pedido, sizeof(*pedido), &trecho, sizeof(trecho), &recebidos);
+        if (!iniciou && comando == COMANDO_LER_ARQUIVO_SD_RAPIDO &&
+            codigo == RESPOSTA_COMANDO_NAO_SUPORTADO) {
+            comando = COMANDO_LER_ARQUIVO_SD;
+            continue;
+        }
+        if (codigo == RESPOSTA_COMANDO_OK && recebidos < cabecalho)
+            codigo = RESPOSTA_COMANDO_ERRO_INTERNO;
+        if (codigo == RESPOSTA_COMANDO_OK && !iniciou) tamanho = trecho.tamanho;
+        if (codigo == RESPOSTA_COMANDO_OK && (trecho.tamanho < tamanho ||
+            (tamanho > pedido->posicao && recebidos == cabecalho)))
+            codigo = RESPOSTA_COMANDO_ERRO_INTERNO;
+        if (codigo != RESPOSTA_COMANDO_OK) {
+            ESP_LOGW(TAG, "Download SD %s interrompido em %lu/%lu bytes: código=%u",
+                pedido->nome, (unsigned long)pedido->posicao, (unsigned long)tamanho, (unsigned)codigo);
+            if (!iniciou) return responder_erro_arquivo_sd(req, codigo);
+            return ESP_FAIL;
+        }
+        if (!iniciou) {
+            snprintf(disposicao, sizeof(disposicao), "attachment; filename=\"%s\"", pedido->nome);
+            snprintf(total, sizeof(total), "%lu", (unsigned long)tamanho);
+            httpd_resp_set_type(req, "application/octet-stream");
+            httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+            httpd_resp_set_hdr(req, "Content-Disposition", disposicao);
+            httpd_resp_set_hdr(req, "X-File-Bytes", total);
+            if (com_crc) httpd_resp_set_hdr(req, "X-Log-CRC32", "trailer");
+            if (tamanho == 0) return httpd_resp_send(req, "", 0);
+        }
+        size_t bytes = recebidos - cabecalho;
+        if (bytes > tamanho - pedido->posicao) bytes = tamanho - pedido->posicao;
+        if (com_crc) crc = protocolo_atualizar_crc32(crc, trecho.bytes, bytes);
+        // Envia o primeiro trecho junto dos cabeçalhos para anunciar o tamanho cedo.
+        if (!iniciou) {
+            if (httpd_resp_send_chunk(req, (const char*)trecho.bytes, bytes) != ESP_OK) return ESP_FAIL;
+            iniciou = true;
+        } else {
+            if (usados + bytes > sizeof(lote)) {
+                if (httpd_resp_send_chunk(req, lote, usados) != ESP_OK) return ESP_FAIL;
+                usados = 0;
+            }
+            memcpy(lote + usados, trecho.bytes, bytes);
+            usados += bytes;
+        }
+        pedido->posicao += bytes;
+    } while (!iniciou || pedido->posicao < tamanho);
+    if (usados != 0 && httpd_resp_send_chunk(req, lote, usados) != ESP_OK) return ESP_FAIL;
+    if (com_crc) {
+        char rodape[9];
+        snprintf(rodape, sizeof(rodape), "%08lx", (unsigned long)crc);
+        if (httpd_resp_send_chunk(req, rodape, sizeof(rodape) - 1u) != ESP_OK) return ESP_FAIL;
+    }
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+static esp_err_t processar_arquivos_sd(httpd_req_t *req)
+{
+    char corpo[COMANDO_TAMANHO_MAXIMO_CARGA + ARQUIVO_SD_NOME_MAX + 12u];
+    if (receber_corpo_texto(req, corpo, sizeof(corpo)) != ESP_OK || strlen(corpo) != req->content_len)
+        return enviar_json_comando(req, "400 Bad Request", "{\"erro\":\"Pedido de arquivo inválido.\"}");
+    char *cursor = corpo;
+    char *tipo = proximo_campo(&cursor);
+    char *alvo = proximo_campo(&cursor);
+    char *senha = proximo_campo(&cursor);
+    if (strcmp(tipo, "limpar") == 0) {
+        if (!alvo || !senha || *senha == '\0' || cursor != NULL ||
+            strlen(senha) >= COMANDO_TAMANHO_MAXIMO_CARGA ||
+            (strcmp(alvo, "APAGAR") != 0 && strcmp(alvo, "estado") != 0))
+            return enviar_json_comando(req, "400 Bad Request", "{\"erro\":\"Pedido de limpeza inválido.\"}");
+        uint32_t sessao = 0;
+        uint16_t recebidos = 0;
+        codigo_resposta_comando_t codigo = solicitar_arquivo_sd(COMANDO_AUTORIZAR_ARQUIVOS_SD,
+            senha, (uint16_t)(strlen(senha) + 1), &sessao, sizeof(sessao), &recebidos);
+        if (codigo != RESPOSTA_COMANDO_OK) return responder_erro_arquivo_sd(req, codigo);
+        if (recebidos != sizeof(sessao) || sessao == 0)
+            return responder_erro_arquivo_sd(req, RESPOSTA_COMANDO_ERRO_INTERNO);
+        const solicitacao_limpeza_sd_t pedido = {sessao, strcmp(alvo, "APAGAR") == 0};
+        resposta_limpeza_sd_t resultado = {0};
+        codigo = solicitar_arquivo_sd(COMANDO_LIMPAR_CARTAO_SD, &pedido, sizeof(pedido),
+            &resultado, sizeof(resultado), &recebidos);
+        if (codigo == RESPOSTA_COMANDO_OCUPADO)
+            return enviar_json_comando(req, "409 Conflict",
+                "{\"erro\":\"Confira o SD. Encerre qualquer teste ou envio ao Google antes de apagar.\"}");
+        if (codigo != RESPOSTA_COMANDO_OK) return responder_erro_arquivo_sd(req, codigo);
+        if (recebidos != sizeof(resultado) || resultado.etapa > LIMPEZA_SD_FALHOU)
+            return responder_erro_arquivo_sd(req, RESPOSTA_COMANDO_ERRO_INTERNO);
+        char json[80];
+        snprintf(json, sizeof(json), "{\"etapa\":%u,\"excluidos\":%lu}",
+            (unsigned)resultado.etapa, (unsigned long)resultado.excluidos);
+        return enviar_json_comando(req, NULL, json);
+    }
+    uint32_t categoria = 0;
+    if (!alvo || (cursor && *cursor) || !converter_uint32(tipo, &categoria) ||
+        categoria > ARQUIVO_SD_AUTONOMIA)
+        return enviar_json_comando(req, "400 Bad Request", "{\"erro\":\"Pedido de arquivo inválido.\"}");
+    solicitacao_arquivo_sd_t pedido = {0};
+    pedido.tipo = (uint8_t)categoria;
+    uint32_t posicao = 0;
+    char *busca = strchr(alvo, ':');
+    if (busca != NULL) *busca++ = '\0';
+    const bool listar = converter_uint32(alvo, &posicao);
+    if (busca != NULL) {
+        const size_t tamanho = strlen(busca);
+        if (!listar || tamanho >= sizeof(pedido.nome) ||
+            strspn(busca, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.-") != tamanho)
+            return enviar_json_comando(req, "400 Bad Request", "{\"erro\":\"Busca por nome inválida.\"}");
+        memcpy(pedido.nome, busca, tamanho + 1);
+    }
+    if (listar) {
+        if (posicao > UINT32_MAX - ARQUIVOS_SD_POR_PAGINA)
+            return enviar_json_comando(req, "400 Bad Request", "{\"erro\":\"Página inválida.\"}");
+        pedido.posicao = posicao;
+    } else {
+        const size_t tamanho = strlen(alvo);
+        if (tamanho == 0 || tamanho >= sizeof(pedido.nome) || strspn(alvo,
+            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.-") != tamanho)
+            return enviar_json_comando(req, "400 Bad Request", "{\"erro\":\"Nome de arquivo inválido.\"}");
+        memcpy(pedido.nome, alvo, tamanho + 1);
+    }
+    char query[64], ordem[16];
+    const bool tem_query = httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK;
+    if (!listar) {
+        char integridade[4];
+        const bool com_crc = categoria == ARQUIVO_SD_LOGS && tem_query &&
+            httpd_query_key_value(query, "integridade", integridade, sizeof(integridade)) == ESP_OK &&
+            strcmp(integridade, "1") == 0;
+        return baixar_arquivo_sd(req, &pedido, com_crc);
+    }
+    const bool recentes = tem_query &&
+        httpd_query_key_value(query, "ordem", ordem, sizeof(ordem)) == ESP_OK && strcmp(ordem, "recentes") == 0;
+    return listar_arquivos_sd(req, &pedido, recentes);
+}
+
+static void tarefa_arquivos_sd(void *arg)
+{
+    httpd_req_t *req = arg;
+    const httpd_handle_t servidor = req->handle;
+    const int socket = httpd_req_to_sockfd(req);
+    const esp_err_t erro = processar_arquivos_sd(req);
+    httpd_req_async_handler_complete(req);
+    if (erro != ESP_OK) httpd_sess_trigger_close(servidor, socket);
+    xSemaphoreGive(vaga_api_arquivos_sd);
+    vTaskDelete(NULL);
+}
+
+static esp_err_t responder_arquivos_sd(httpd_req_t *req)
+{
+    if (!requisicao_local(req)) return rejeitar_origem(req);
+    if (!atomic_load(&servidor_http_pronto) || xSemaphoreTake(vaga_api_arquivos_sd, 0) != pdTRUE)
+        return enviar_json_comando(req, "503 Service Unavailable", "{\"erro\":\"Aguarde a consulta ou download em andamento.\"}");
+    httpd_req_t *copia = NULL;
+    esp_err_t erro = httpd_req_async_handler_begin(req, &copia);
+    if (erro == ESP_OK && xTaskCreate(tarefa_arquivos_sd, "api_arquivo", PILHA_API_MESTRE_BYTES,
+        copia, 3, NULL) == pdPASS) return ESP_OK;
+    if (copia != NULL) {
+        (void)enviar_json_comando(copia, "503 Service Unavailable", "{\"erro\":\"Sem memória para o download.\"}");
+        httpd_req_async_handler_complete(copia);
+        erro = ESP_OK;
+    }
+    xSemaphoreGive(vaga_api_arquivos_sd);
+    return erro;
+}
+
 static esp_err_t responder_telemetria(httpd_req_t *requisicao)
 {
+    if (!requisicao_local(requisicao)) return rejeitar_origem(requisicao);
     dados_telemetria_t dados = { 0 };
     receptor_uart_obter_dados(&dados);
     uint32_t agora_ms = (uint32_t)(esp_timer_get_time() / 1000);
     uint32_t idade_ms = dados.ultimo_recebimento_ms == 0 ? UINT32_MAX : agora_ms - dados.ultimo_recebimento_ms;
+    char autonomia[6] = "null";
+    if (dados.valido && (dados.simulado || (dados.autonomia_decimos_km & TELEMETRIA_AUTONOMIA_REAL_VALIDA))) {
+        unsigned distancia = dados.autonomia_decimos_km;
+        if (!dados.simulado) distancia &= TELEMETRIA_AUTONOMIA_DISTANCIA_MASCARA;
+        snprintf(autonomia, sizeof(autonomia), "%u", distancia);
+    }
     char json[2048];
     int tamanho = snprintf(json, sizeof(json),
         "{\"valido\":%s,\"idade_ms\":%lu,\"sequencia\":%u,\"tempo_mestre_ms\":%lu,\"tensao_adc_bruta\":%u,"
@@ -1607,7 +2168,7 @@ static esp_err_t responder_telemetria(httpd_req_t *requisicao)
         "\"marcha\":%u,\"simulado\":%s,\"velocidade_centesimos_kmh\":%u,\"aceleracao_milesimos_ms2\":%d,"
         "\"acelerador_decimos_percentual\":%u,\"freio_decimos_percentual\":%u,\"tensao_pacote_mv\":%u,\"corrente_centesimos_a\":%d,\"carga_decimos_percentual\":%u,"
         "\"tensoes_celulas_mv\":[%u,%u,%u,%u],\"latitude_micrograus\":%ld,\"longitude_micrograus\":%ld,\"rumo_decimos_grau\":%u,"
-        "\"distancias_cm\":[%u,%u,%u,%u,%u,%u,%u,%u],\"potencia_w\":%d,\"autonomia_decimos_km\":%u,\"percurso_metros\":%lu,\"odometro_metros\":%lu,"
+        "\"distancias_cm\":[%u,%u,%u,%u,%u,%u,%u,%u],\"potencia_w\":%.2f,\"autonomia_decimos_km\":%s,\"percurso_metros\":%lu,\"odometro_metros\":%lu,"
         "\"falhas_crc\":%lu,\"falhas_cabecalho\":%lu,\"falhas_conteudo\":%lu,\"pacotes_perdidos\":%lu,\"pacotes_duplicados\":%lu,\"reinicios_mestre\":%lu,"
         "\"intervalo_medio_ms\":%lu,\"jitter_medio_ms\":%lu,\"latencia_relativa_ms\":%lu,\"taxa_pacotes_centesimos_hz\":%lu,\"taxa_perda_centesimos_percentual\":%lu,"
         "\"ina_shunt_microvolts\":%ld,\"ina_temperatura_centesimos_c\":%d,\"ina_energia_mwh\":%lu,\"ina_carga_mah\":%ld,\"ina_diagnostico\":%u,\"estado_ina\":%u}",
@@ -1639,7 +2200,7 @@ static esp_err_t responder_telemetria(httpd_req_t *requisicao)
         (unsigned)dados.distancias_cm[4], (unsigned)dados.distancias_cm[5],
         (unsigned)dados.distancias_cm[6], (unsigned)dados.distancias_cm[7],
         dados.potencia_w,
-        (unsigned)dados.autonomia_decimos_km, (unsigned long)dados.percurso_metros,
+        autonomia, (unsigned long)dados.percurso_metros,
         (unsigned long)dados.odometro_metros,
         (unsigned long)dados.falhas_crc, (unsigned long)dados.falhas_cabecalho,
         (unsigned long)dados.falhas_conteudo,
@@ -1665,15 +2226,9 @@ static esp_err_t responder_telemetria(httpd_req_t *requisicao)
     return httpd_resp_send(requisicao, json, tamanho);
 }
 
-static esp_err_t responder_diagnostico_pagina(httpd_req_t *requisicao)
-{
-    httpd_resp_set_hdr(requisicao, "Cache-Control", "no-store, max-age=0");
-    httpd_resp_set_type(requisicao, "text/html; charset=utf-8");
-    return httpd_resp_send(requisicao, PAGINA_WEB, HTTPD_RESP_USE_STRLEN);
-}
-
 static esp_err_t responder_diagnostico_api(httpd_req_t *requisicao)
 {
+    if (!requisicao_local(requisicao)) return rejeitar_origem(requisicao);
     dados_telemetria_t dados = {0};
     estatisticas_gerenciador_uart_t uart = {0};
     const estatisticas_servico_comandos_satelite_t comandos =
@@ -1792,80 +2347,104 @@ static esp_err_t responder_redirecionamento_cativo(
     httpd_req_t *requisicao, httpd_err_code_t codigo)
 {
     (void)codigo;
+    if (requisicao->method != HTTP_GET ||
+        (host_do_painel(requisicao) && strncmp(requisicao->uri, "/api/", 5) == 0)) {
+        return httpd_resp_send_err(requisicao, HTTPD_404_NOT_FOUND, "Rota indisponivel");
+    }
     static uint32_t redirecionamentos;
     if (++redirecionamentos == 1 || redirecionamentos % 20 == 0) {
         ESP_LOGI(TAG, "Portal HTTP: %lu redirecionamento(s); último caminho=%s",
                  (unsigned long)redirecionamentos, requisicao->uri);
     }
     httpd_resp_set_status(requisicao, "302 Found");
-    httpd_resp_set_hdr(requisicao, "Location", URL_IP_LOCAL_EQUIPE);
+    httpd_resp_set_hdr(requisicao, "Location", URL_IP_PORTAL_ENTRADA);
     httpd_resp_set_hdr(requisicao, "Cache-Control", "no-store, max-age=0");
-    httpd_resp_set_hdr(requisicao, "Connection", "close");
     return httpd_resp_send(requisicao, "Abrindo o painel local...",
                            HTTPD_RESP_USE_STRLEN);
 }
 
 esp_err_t servidor_web_iniciar(void)
 {
+    if (atomic_load(&servidor_http_pronto)) return ESP_OK;
+    // Uma nova tentativa encerra primeiro um servidor com rotas incompletas.
+    if (servidor_http != NULL) {
+        const esp_err_t erro = httpd_stop(servidor_http);
+        if (erro != ESP_OK) return erro;
+        servidor_http = NULL;
+    }
+
     if (vagas_api_mestre_consultas == NULL)
         vagas_api_mestre_consultas = xSemaphoreCreateCounting(
             MAXIMO_CONSULTAS_MESTRE_SIMULTANEAS,
             MAXIMO_CONSULTAS_MESTRE_SIMULTANEAS);
     if (vaga_api_mestre_acao == NULL)
         vaga_api_mestre_acao = xSemaphoreCreateCounting(1, 1);
+    if (vaga_api_arquivos_sd == NULL)
+        vaga_api_arquivos_sd = xSemaphoreCreateCounting(1, 1);
     if (vaga_api_mestre_parada == NULL) {
         vaga_api_mestre_parada = xSemaphoreCreateBinaryStatic(&memoria_vaga_api_mestre_parada);
         if (vaga_api_mestre_parada != NULL) xSemaphoreGive(vaga_api_mestre_parada);
     }
-    if (vagas_api_mestre_consultas == NULL || vaga_api_mestre_acao == NULL || vaga_api_mestre_parada == NULL)
+    if (vagas_api_mestre_consultas == NULL || vaga_api_mestre_acao == NULL ||
+        vaga_api_mestre_parada == NULL || vaga_api_arquivos_sd == NULL)
         return ESP_ERR_NO_MEM;
-    httpd_handle_t servidor = NULL;
+    if (tarefa_api_mestre_parada == NULL) {
+        tarefa_api_mestre_parada = xTaskCreateStatic(
+            tarefa_responder_parada_mestre, "api_parada", sizeof(pilha_api_mestre_parada),
+            NULL, 6, pilha_api_mestre_parada, &memoria_tarefa_api_mestre_parada);
+        if (tarefa_api_mestre_parada == NULL) return ESP_ERR_NO_MEM;
+    }
+
     httpd_config_t configuracao = HTTPD_DEFAULT_CONFIG();
     configuracao.server_port = PORTA_HTTP;
-    configuracao.max_uri_handlers = 11;
+    configuracao.max_uri_handlers = 13;
     // Reserva descritores para as demais tarefas de rede do ESP.
     configuracao.max_open_sockets = 10;
     configuracao.lru_purge_enable = true;
-    configuracao.recv_wait_timeout = 10;
-    configuracao.send_wait_timeout = 15;
     // Os manipuladores montam respostas de diagnóstico e OTA na pilha.
     configuracao.stack_size = 8192;
-    esp_err_t erro = httpd_start(&servidor, &configuracao);
+    esp_err_t erro = httpd_start(&servidor_http, &configuracao);
     if (erro != ESP_OK) {
         ESP_LOGE(TAG, "HTTP não iniciou na porta %u: %s",
                  (unsigned)PORTA_HTTP, esp_err_to_name(erro));
         return erro;
     }
     const httpd_uri_t rota_painel = { .uri = "/", .method = HTTP_GET, .handler = responder_painel };
-    const httpd_uri_t rota_painel_direta = { .uri = "/painel", .method = HTTP_GET, .handler = responder_painel_equipe };
+    const httpd_uri_t rota_painel_direta = { .uri = "/painel", .method = HTTP_GET, .handler = responder_painel };
+    const httpd_uri_t rota_logo = { .uri = "/assets/logo.png", .method = HTTP_GET, .handler = responder_logo };
     const httpd_uri_t rota_api = { .uri = "/api/telemetria", .method = HTTP_GET, .handler = responder_telemetria };
-    const httpd_uri_t rota_diagnostico = { .uri = "/diagnostico", .method = HTTP_GET, .handler = responder_diagnostico_pagina };
+    const httpd_uri_t rota_diagnostico = { .uri = "/diagnostico", .method = HTTP_GET, .handler = responder_painel };
     const httpd_uri_t rota_api_diagnostico = { .uri = "/api/diagnostico", .method = HTTP_GET, .handler = responder_diagnostico_api };
-    const httpd_uri_t rota_mestre = { .uri = "/mestre", .method = HTTP_GET, .handler = responder_mestre_pagina };
+    const httpd_uri_t rota_mestre = { .uri = "/mestre", .method = HTTP_GET, .handler = responder_painel };
     const httpd_uri_t rota_api_mestre = { .uri = "/api/mestre", .method = HTTP_GET, .handler = responder_mestre_api };
     const httpd_uri_t rota_api_mestre_acao = { .uri = "/api/mestre", .method = HTTP_POST, .handler = responder_mestre_api };
+    const httpd_uri_t rota_arquivos_sd = { .uri = "/api/arquivos-mestre", .method = HTTP_POST, .handler = responder_arquivos_sd };
     const httpd_uri_t rota_clientes_wifi = { .uri = "/api/wifi/clientes", .method = HTTP_GET, .handler = responder_clientes_wifi };
     const httpd_uri_t rota_limite_wifi = { .uri = "/api/wifi/limite", .method = HTTP_POST, .handler = responder_limite_wifi };
     const httpd_uri_t rota_desconexao_wifi = { .uri = "/api/wifi/desconectar", .method = HTTP_POST, .handler = responder_desconexao_wifi };
+    const httpd_handle_t servidor = servidor_http;
     erro = httpd_register_err_handler(servidor, HTTPD_404_NOT_FOUND,
                                       responder_redirecionamento_cativo);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_painel);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_painel_direta);
+    if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_logo);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_api);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_diagnostico);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_api_diagnostico);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_mestre);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_api_mestre);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_api_mestre_acao);
+    if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_arquivos_sd);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_clientes_wifi);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_limite_wifi);
     if (erro == ESP_OK) erro = httpd_register_uri_handler(servidor, &rota_desconexao_wifi);
     if (erro != ESP_OK) {
-        httpd_stop(servidor);
-        ESP_LOGE(TAG, "Inicialização web incompleta; servidor encerrado: %s",
+        if (httpd_stop(servidor) == ESP_OK) servidor_http = NULL;
+        ESP_LOGE(TAG, "Não foi possível registrar todas as rotas HTTP: %s",
                  esp_err_to_name(erro));
         return erro;
     }
+    atomic_store(&servidor_http_pronto, true);
     ESP_LOGI(TAG, "Painéis HTTP disponíveis em %s, %s e %s",
              URL_IP_PORTAL_ENTRADA, URL_IP_LOCAL_EQUIPE, URL_IP_LOCAL_BASE "/diagnostico");
     return ESP_OK;

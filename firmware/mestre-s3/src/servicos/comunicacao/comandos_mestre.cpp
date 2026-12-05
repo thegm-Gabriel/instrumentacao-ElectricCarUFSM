@@ -4,15 +4,17 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <type_traits>
 
 #include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_random.h"
+#include "dispositivos/saidas/gpio_veiculo.h"
+#include "dispositivos/saidas/ssd1306.h"
 #include "gerenciadores/i2c.h"
 #include "gerenciadores/uart.h"
 #include "gerenciadores/wifi.h"
-#include "nucleo/configuracao/placa.h"
-#include "nucleo/configuracao/veiculo.h"
 #include "servicos/manutencao/ota.h"
 #include "servicos/comunicacao/wifi_sessoes.h"
 #include "servicos/veiculo/odometro.h"
@@ -23,8 +25,14 @@
 #include "servicos/veiculo/aquisicao.h"
 #include "servicos/manutencao/diagnostico.h"
 #include "servicos/historico/registro_sd.h"
+#include "servicos/historico/registro_autonomia.h"
+#include "servicos/veiculo/telemetria_veiculo.h"
 #include "servicos/interface_local/relatorios.h"
+#include "servicos/interface_local/sinalizacao.h"
 #include "servicos/interface_local/terminal/console.h"
+#include "nucleo/configuracao/bateria.h"
+#include "nucleo/configuracao/simulacao.h"
+#include "nucleo/configuracao/tracao.h"
 
 namespace {
 constexpr char ETIQUETA[] = "servico_comandos";
@@ -41,14 +49,18 @@ constexpr uint32_t CAPACIDADES_MESTRE =
     CAPACIDADE_COMANDO_SENSORES_MESTRE |
     CAPACIDADE_COMANDO_RESTAURAR_POLITICA_WIFI | CAPACIDADE_COMANDO_LOGS_TERMINAL |
     CAPACIDADE_COMANDO_TAREFAS_MESTRE | CAPACIDADE_COMANDO_PERMISSAO_REVERSAO |
-    CAPACIDADE_COMANDO_AJUSTES_DESENVOLVEDOR |
+    CAPACIDADE_COMANDO_AJUSTES_DESENVOLVEDOR | CAPACIDADE_COMANDO_ARQUIVOS_SD |
+    CAPACIDADE_COMANDO_TESTE_INDICADORES | CAPACIDADE_COMANDO_TESTE_BUZZER_CONTINUO |
+    CAPACIDADE_COMANDO_REGISTRO_AUTONOMIA | CAPACIDADE_COMANDO_FECHAR_ENSAIO |
+    (configuracao::MODO_TESTE_SAIDAS_BANCADA ? CAPACIDADE_COMANDO_TESTE_TRACAO_BANCADA : 0u) |
     (configuracao::HABILITAR_DAC_ISOLADO ? CAPACIDADE_COMANDO_DAC_ISOLADO : 0u);
 
 static_assert(static_cast<uint8_t>(SensorControlado::Adc) == SENSOR_MESTRE_ADC &&
               static_cast<uint8_t>(SensorControlado::Mpu6050) == SENSOR_MESTRE_MPU6050 &&
               static_cast<uint8_t>(SensorControlado::Encoders) == SENSOR_MESTRE_ENCODERS &&
               static_cast<uint8_t>(SensorControlado::Ina228) == SENSOR_MESTRE_INA228 &&
-              static_cast<uint8_t>(SensorControlado::TemperaturaEsp) == SENSOR_MESTRE_TEMPERATURA_ESP,
+              static_cast<uint8_t>(SensorControlado::TemperaturaEsp) == SENSOR_MESTRE_TEMPERATURA_ESP &&
+              static_cast<uint8_t>(SensorControlado::Oled) == SENSOR_MESTRE_OLED,
               "Os bits de sensores devem coincidir com os do protocolo");
 static_assert(QUANTIDADE_FONTES_LOG_TERMINAL == COMANDO_FONTES_LOG_TERMINAL &&
               ESP_LOG_WARN == COMANDO_NIVEL_LOG_AVISOS && ESP_LOG_INFO == COMANDO_NIVEL_LOG_INFORMACOES &&
@@ -60,9 +72,8 @@ static_assert(QUANTIDADE_FONTES_LOG_TERMINAL == COMANDO_FONTES_LOG_TERMINAL &&
 static_assert(MAXIMO_TAREFAS_DIAGNOSTICO == COMANDO_MAXIMO_TAREFAS_MESTRE,
               "O limite das tarefas deve coincidir com o do protocolo");
 
-// O painel pode alterar aquisição somente em firmware sem atuação física
-// habilitada. As leituras seguem disponíveis em qualquer configuração.
-constexpr bool CONTROLE_SENSORES_REMOTO_PERMITIDO =
+// Painéis legados só sabem habilitar todos os controles juntos.
+constexpr bool CONTROLE_SENSORES_LEGADO_PERMITIDO =
     !configuracao::HABILITAR_SAIDA_ACELERADOR_DAC && !configuracao::HABILITAR_SAIDAS_VEICULO;
 
 using FuncaoComando = codigo_resposta_comando_t (*)(
@@ -150,12 +161,12 @@ codigo_resposta_comando_t responder_saude(
 }
 
 codigo_resposta_comando_t responder_telemetria(
-    DestinoUart, const uint8_t*, uint16_t tamanho_carga, uint8_t* resposta,
+    DestinoUart origem, const uint8_t*, uint16_t tamanho_carga, uint8_t* resposta,
     uint16_t* tamanho_resposta) {
     const codigo_resposta_comando_t valido = validar_sem_carga(tamanho_carga);
     if (valido != RESPOSTA_COMANDO_OK) return valido;
     pacote_telemetria_t atual{};
-    if (!servico_telemetria_obter_ultimo_pacote_validado(atual)) {
+    if (!servico_telemetria_obter_ultimo_pacote_validado(origem, atual)) {
         return RESPOSTA_COMANDO_OCUPADO;
     }
     resposta_comando_telemetria_t dados{};
@@ -170,6 +181,24 @@ codigo_resposta_comando_t responder_telemetria(
     dados.giroscopio_z = atual.giroscopio_z;
     dados.velocidade_centesimos_kmh = atual.velocidade_centesimos_kmh;
     dados.carga_decimos_percentual = atual.carga_decimos_percentual;
+    std::memcpy(resposta, &dados, sizeof(dados));
+    *tamanho_resposta = sizeof(dados);
+    return RESPOSTA_COMANDO_OK;
+}
+
+codigo_resposta_comando_t responder_consumo_veiculo(
+    DestinoUart, const uint8_t*, uint16_t tamanho_carga, uint8_t* resposta,
+    uint16_t* tamanho_resposta) {
+    const auto valido = validar_sem_carga(tamanho_carga);
+    if (valido != RESPOSTA_COMANDO_OK) return valido;
+    DadosTelemetriaVeiculo amostra{};
+    const bool recente = telemetria_veiculo::obter_ultima(amostra);
+    const resposta_consumo_veiculo_t dados{
+        static_cast<uint32_t>(amostra.instante_amostra_us / 1000),
+        amostra.consumo_medio_wh_km,
+        static_cast<uint8_t>(recente && amostra.consumo_medio_valido),
+        static_cast<uint8_t>(amostra.simulado),
+    };
     std::memcpy(resposta, &dados, sizeof(dados));
     *tamanho_resposta = sizeof(dados);
     return RESPOSTA_COMANDO_OK;
@@ -196,6 +225,8 @@ codigo_resposta_comando_t responder_ota(
     const codigo_resposta_comando_t valido = validar_sem_carga(tamanho_carga);
     if (valido != RESPOSTA_COMANDO_OK) return valido;
     const SituacaoOta ota = servico_ota_obter_situacao();
+    static_assert(static_cast<uint8_t>(EstadoServicoOta::RedeIndisponivel) ==
+                  COMANDO_OTA_MESTRE_REDE_INDISPONIVEL);
     resposta_comando_ota_detalhada_t dados{};
     dados.versao_formato = COMANDO_FORMATO_OTA_DETALHADO;
     dados.estado = static_cast<uint8_t>(ota.estado);
@@ -208,6 +239,7 @@ codigo_resposta_comando_t responder_ota(
             case EstadoServicoOta::Desabilitado:
             case EstadoServicoOta::Inicializando:
             case EstadoServicoOta::AguardandoRede:
+            case EstadoServicoOta::RedeIndisponivel:
             case EstadoServicoOta::Verificando:
             case EstadoServicoOta::Cancelado:
                 break;
@@ -243,14 +275,17 @@ codigo_resposta_comando_t responder_ota(
                estado_mestre != EstadoServicoOta::AguardandoAutorizacao &&
                estado_mestre != EstadoServicoOta::Baixando &&
                estado_mestre != EstadoServicoOta::Aplicado &&
+               estado_mestre != EstadoServicoOta::RedeIndisponivel &&
                estado_mestre != EstadoServicoOta::Falha) {
         dados.estado_mestre = COMANDO_OTA_MESTRE_VALIDADO;
         dados.progresso_mestre_decimos = 1000;
     }
     dados.progresso_equipe_decimos = static_cast<uint16_t>(
-        std::min<uint32_t>(ota.equipe.progresso.percentual_decimos, 1000u));
+        ota.equipe.estado == EstadoOtaSatelite::EmObservacao && !ota.equipe.progresso_etapa_conhecido
+            ? UINT16_MAX : std::min<uint32_t>(ota.equipe.progresso.percentual_decimos, 1000u));
     dados.progresso_visitantes_decimos = static_cast<uint16_t>(
-        std::min<uint32_t>(ota.visitantes.progresso.percentual_decimos, 1000u));
+        ota.visitantes.estado == EstadoOtaSatelite::EmObservacao && !ota.visitantes.progresso_etapa_conhecido
+            ? UINT16_MAX : std::min<uint32_t>(ota.visitantes.progresso.percentual_decimos, 1000u));
     dados.falhas = ota.falhas;
     dados.verificacoes = ota.verificacoes;
     copiar_texto(dados.versao_mestre_atual, sizeof(dados.versao_mestre_atual),
@@ -341,7 +376,7 @@ codigo_resposta_comando_t executar_acao_mestre(
     solicitacao_acao_mestre_t solicitacao{};
     std::memcpy(&solicitacao, carga, sizeof(solicitacao));
     if (solicitacao.acao < ACAO_MESTRE_ALTERNAR_RELATORIOS ||
-        solicitacao.acao > ACAO_MESTRE_DEFINIR_AJUSTE_DESENVOLVEDOR) {
+        solicitacao.acao > ACAO_MESTRE_TESTAR_SAIDA) {
         return RESPOSTA_COMANDO_CARGA_INVALIDA;
     }
     if (solicitacao.reservado != 0 &&
@@ -472,6 +507,33 @@ codigo_resposta_comando_t executar_acao_mestre(
             if (!servico_wifi_validar_permissao(solicitacao.texto)) return RESPOSTA_COMANDO_NEGADO;
             erro = ajustes_desenvolvedor_definir(solicitacao.alvo, static_cast<int32_t>(solicitacao.valor));
             break;
+        case ACAO_MESTRE_TESTAR_SAIDA: {
+            const bool com_parametros = solicitacao.valor != 0 || solicitacao.valor_2 != 0;
+            if (solicitacao.alvo < TESTE_SAIDA_BUZZER || solicitacao.alvo > TESTE_SAIDA_DAC ||
+                (com_parametros && solicitacao.alvo != TESTE_SAIDA_BUZZER) || solicitacao.valor_3 ||
+                solicitacao.valor_4 || !solicitacao.texto[0])
+                return RESPOSTA_COMANDO_CARGA_INVALIDA;
+            if (!servico_wifi_validar_permissao(solicitacao.texto))
+                return RESPOSTA_COMANDO_NEGADO;
+            if (recebido_em_us <= 0 || esp_timer_get_time() - recebido_em_us > 1500000)
+                return RESPOSTA_COMANDO_TIMEOUT;
+            if (solicitacao.alvo == TESTE_SAIDA_BUZZER) {
+                erro = com_parametros
+                    ? servico_sinalizacao_testar_buzzer(solicitacao.valor, solicitacao.valor_2)
+                    : servico_sinalizacao_notificar(EventoSinalizacao::TestarBuzzer);
+            } else if (solicitacao.alvo == TESTE_SAIDA_LEDS) {
+                erro = servico_sinalizacao_notificar(EventoSinalizacao::TestarLeds);
+            } else {
+                if (!configuracao::MODO_TESTE_SAIDAS_BANCADA)
+                    return RESPOSTA_COMANDO_NAO_SUPORTADO;
+                const auto controle = servico_controle_remoto_obter_estado();
+                if (!controle.partida_concluida || controle.ota_em_andamento ||
+                    controle.parada_solicitada || controle.atuacao_habilitada)
+                    return RESPOSTA_COMANDO_OCUPADO;
+                erro = saidas_veiculo_testar_bancada(solicitacao.alvo == TESTE_SAIDA_RELE);
+            }
+            break;
+        }
         case ACAO_MESTRE_DEFINIR_LOGS_TERMINAL:
             if (solicitacao.valor > ESP_LOG_INFO || solicitacao.valor_2 > AJUSTE_LOG_TERMINAL_FONTE ||
                 solicitacao.valor_3 || solicitacao.valor_4) {
@@ -483,20 +545,16 @@ codigo_resposta_comando_t executar_acao_mestre(
                 static_cast<uint8_t>(solicitacao.valor));
             break;
         case ACAO_MESTRE_DEFINIR_SENSOR:
-            if (!CONTROLE_SENSORES_REMOTO_PERMITIDO) return RESPOSTA_COMANDO_NEGADO;
-            if ((solicitacao.alvo > SENSOR_MESTRE_TEMPERATURA_ESP &&
+            if ((solicitacao.alvo > SENSOR_MESTRE_OLED &&
                  solicitacao.alvo != SENSOR_MESTRE_TODOS) ||
                 solicitacao.valor > 1 || solicitacao.valor_2 || solicitacao.valor_3 ||
-                solicitacao.valor_4 || solicitacao.texto[0] != '\0') {
+                solicitacao.valor_4) {
                 return RESPOSTA_COMANDO_CARGA_INVALIDA;
             }
-            if (solicitacao.alvo == SENSOR_MESTRE_TODOS) {
-                servico_aquisicao_definir_todos_sensores(solicitacao.valor == 1);
-            } else {
-                servico_aquisicao_definir_sensor(
-                    static_cast<SensorControlado>(solicitacao.alvo), solicitacao.valor == 1);
-            }
-            erro = ESP_OK;
+            if (sensor_mestre_afeta_tracao(solicitacao.alvo) &&
+                !CONTROLE_SENSORES_LEGADO_PERMITIDO && !servico_wifi_validar_permissao(solicitacao.texto))
+                return RESPOSTA_COMANDO_NEGADO;
+            erro = servico_controle_remoto_definir_aquisicao(solicitacao.alvo, solicitacao.valor == 1);
             break;
         case ACAO_MESTRE_DEFINIR_LIMITE_MARCHA:
         case ACAO_MESTRE_DEFINIR_LIMITE_ACELERADOR:
@@ -532,6 +590,14 @@ codigo_resposta_comando_t executar_acao_mestre(
     }
     const codigo_resposta_comando_t resultado =
         confirmar_acao_mestre(acao, erro, resposta, tamanho_resposta);
+    // Registra identificador e valor numérico. Campos de texto podem conter senhas.
+    if ((acao >= ACAO_MESTRE_ALTERNAR_RELATORIOS && acao <= ACAO_MESTRE_DEFINIR_SIMULADOR &&
+         acao != ACAO_MESTRE_PREPARAR_REDE_WIFI) ||
+        acao == ACAO_MESTRE_DEFINIR_REDE_WIFI_SALVA_COMO_PRINCIPAL ||
+        (acao >= ACAO_MESTRE_DEFINIR_SENSOR && acao <= ACAO_MESTRE_DEFINIR_LOGS_TERMINAL) ||
+        acao == ACAO_MESTRE_TESTAR_SAIDA) {
+        servico_registro_sd_evento(EventoLogMestre::Configuracao, acao, solicitacao.valor, erro);
+    }
     if (resultado == RESPOSTA_COMANDO_OK &&
         acao == ACAO_MESTRE_SINCRONIZAR_GOOGLE &&
         solicitacao.reservado ==
@@ -677,6 +743,8 @@ codigo_resposta_comando_t responder_sincronizacao_mestre(
         dados.indicadores |= SINCRONIZACAO_MESTRE_EM_ANDAMENTO;
     if (registro.aguardando_confirmacao_upload)
         dados.indicadores |= SINCRONIZACAO_MESTRE_AGUARDANDO_CONFIRMACAO;
+    if (registro.ultimo_erro_log != 0)
+        dados.indicadores |= SINCRONIZACAO_MESTRE_FALHA_LOG_SD;
     dados.sincronizacoes_iniciadas = registro.sincronizacoes_iniciadas;
     dados.sincronizacoes_finalizadas = registro.sincronizacoes_finalizadas;
     dados.arquivos_pendentes = registro.arquivos_pendentes;
@@ -723,24 +791,41 @@ codigo_resposta_comando_t responder_rede_wifi_salva(
 }
 
 codigo_resposta_comando_t responder_sensores_mestre(
-    DestinoUart origem, const uint8_t*, uint16_t tamanho_carga, uint8_t* resposta,
+    DestinoUart origem, const uint8_t* carga, uint16_t tamanho_carga, uint8_t* resposta,
     uint16_t* tamanho_resposta) {
     if (origem != DestinoUart::Equipe) return RESPOSTA_COMANDO_NEGADO;
-    if (tamanho_carga != 0) return RESPOSTA_COMANDO_CARGA_INVALIDA;
+    const bool com_dispositivos = tamanho_carga == 1 && carga[0] == COMANDO_FORMATO_SENSORES_COM_DISPOSITIVOS;
+    if (tamanho_carga != 0 && !com_dispositivos) return RESPOSTA_COMANDO_CARGA_INVALIDA;
 
     resposta_sensores_mestre_t dados{};
-    dados.versao_formato = COMANDO_FORMATO_SENSORES_MESTRE;
+    dados.versao_formato = com_dispositivos ? COMANDO_FORMATO_SENSORES_COM_DISPOSITIVOS : COMANDO_FORMATO_SENSORES_MESTRE;
     dados.ativos = static_cast<uint8_t>(servico_aquisicao_obter_sensores_ativos());
-    dados.controle_permitido = CONTROLE_SENSORES_REMOTO_PERMITIDO;
+    dados.controle_permitido = com_dispositivos || CONTROLE_SENSORES_LEGADO_PERMITIDO;
+    if (com_dispositivos) {
+        const auto oled = tela_ssd1306_obter_estado();
+        if (oled.iniciada && oled.presente) dados.validos |= dados.ativos & (1u << SENSOR_MESTRE_OLED);
+        dados.oled_endereco = oled.endereco_i2c;
+        dados.oled_erros = oled.erros;
+        dados.oled_ultimo_erro = oled.ultimo_erro;
+        dados.pausaveis = (1u << (SENSOR_MESTRE_OLED + 1)) - 1u;
+        if (!servico_controle_remoto_obter_estado().armamento_inicial_pendente)
+            dados.pausaveis &= ~((1u << SENSOR_MESTRE_ADC) | (1u << SENSOR_MESTRE_ENCODERS));
+    } else {
+        dados.ativos &= (1u << SENSOR_MESTRE_OLED) - 1u;
+    }
 
     // Usa os estados publicados. A consulta nunca acessa o barramento físico.
     DadosTelemetriaVeiculo amostra{};
-    const bool real = servico_telemetria_obter_ultima_amostra_local(amostra) && !amostra.simulado;
-    if (real && (dados.ativos & (1u << SENSOR_MESTRE_ADC))) {
+    const bool real = telemetria_veiculo::obter_ultima(amostra) && !amostra.simulado;
+    if (real && (dados.ativos & (1u << SENSOR_MESTRE_ADC)) && amostra.instante_pedal_us > 0 &&
+        esp_timer_get_time() - amostra.instante_pedal_us <=
+            configuracao::PRAZO_SENSORES_ELETRICOS_MS * 1000LL) {
+        dados.adc_bruto = amostra.tensao_adc_bruta;
+        dados.validos |= COMANDO_SENSORES_ADC_AMOSTRADO;
         const auto sensores = servico_diagnostico_obter_sensores();
-        if (sensores.adc.ultimo_erro == ESP_OK) {
+        if (sensores.adc.ultimo_erro == ESP_OK &&
+            servico_controle_remoto_obter_estado().pedal_disponivel) {
             dados.validos |= 1u << SENSOR_MESTRE_ADC;
-            dados.adc_bruto = amostra.tensao_adc_bruta;
         }
     }
     if (real && amostra.mpu_ativo && std::isfinite(amostra.temperatura_mpu_c)) {
@@ -785,8 +870,8 @@ codigo_resposta_comando_t responder_sensores_mestre(
     dados.i2c_enderecos_ausentes = i2c.enderecos_ausentes;
     dados.i2c_ultimo_erro = i2c.ultimo_erro;
 
-    std::memcpy(resposta, &dados, sizeof(dados));
-    *tamanho_resposta = sizeof(dados);
+    *tamanho_resposta = com_dispositivos ? sizeof(dados) : RESPOSTA_SENSORES_MESTRE_TAMANHO_LEGADO;
+    std::memcpy(resposta, &dados, *tamanho_resposta);
     return RESPOSTA_COMANDO_OK;
 }
 
@@ -1092,7 +1177,8 @@ codigo_resposta_comando_t responder_controle_remoto(
     uint8_t* resposta, uint16_t* tamanho_resposta) {
     if (origem != DestinoUart::Equipe) return RESPOSTA_COMANDO_NEGADO;
     if (tamanho_carga != 0 && (tamanho_carga != 1 ||
-        (carga[0] != CONTROLE_REMOTO_FORMATO && carga[0] != CONTROLE_REMOTO_FORMATO_REARME)))
+        (carga[0] != CONTROLE_REMOTO_FORMATO && carga[0] != CONTROLE_REMOTO_FORMATO_DAC &&
+         carga[0] != CONTROLE_REMOTO_FORMATO_REARME && carga[0] != CONTROLE_REMOTO_FORMATO_CORTE_RELE)))
         return RESPOSTA_COMANDO_CARGA_INVALIDA;
     auto dados = servico_controle_remoto_obter_estado();
     static_assert(sizeof(dados) <= COMANDO_TAMANHO_MAXIMO_CARGA, "Estado remoto excede quadro");
@@ -1102,8 +1188,122 @@ codigo_resposta_comando_t responder_controle_remoto(
     } else if (carga[0] == CONTROLE_REMOTO_FORMATO_REARME) {
         dados.formato = CONTROLE_REMOTO_FORMATO_REARME;
         *tamanho_resposta = CONTROLE_REMOTO_TAMANHO_REARME;
+    } else if (carga[0] == CONTROLE_REMOTO_FORMATO_DAC) {
+        dados.formato = CONTROLE_REMOTO_FORMATO_DAC;
+        *tamanho_resposta = CONTROLE_REMOTO_TAMANHO_DAC;
+    } else if (carga[0] == CONTROLE_REMOTO_FORMATO_CORTE_RELE) {
+        dados.formato = CONTROLE_REMOTO_FORMATO_CORTE_RELE;
+        *tamanho_resposta = CONTROLE_REMOTO_TAMANHO_CORTE_RELE;
     } else *tamanho_resposta = sizeof(dados);
     std::memcpy(resposta, &dados, *tamanho_resposta);
+    return RESPOSTA_COMANDO_OK;
+}
+
+// A fila de operações UART serializa a sessão e o acesso à exportação do SD.
+constexpr int64_t VALIDADE_SESSAO_ARQUIVOS_US = 30 * 1000 * 1000LL;
+uint32_t sessao_arquivos_sd = 0;
+int64_t prazo_sessao_arquivos_sd = 0;
+
+codigo_resposta_comando_t autorizar_arquivos_sd(
+    DestinoUart origem, const uint8_t* carga, uint16_t tamanho_carga,
+    uint8_t* resposta, uint16_t* tamanho_resposta) {
+    if (origem != DestinoUart::Equipe) return RESPOSTA_COMANDO_NEGADO;
+    if (tamanho_carga < 2 || std::memchr(carga, 0, tamanho_carga) != carga + tamanho_carga - 1)
+        return RESPOSTA_COMANDO_CARGA_INVALIDA;
+    if (!servico_wifi_validar_permissao(reinterpret_cast<const char*>(carga)))
+        return RESPOSTA_COMANDO_NEGADO;
+    sessao_arquivos_sd = esp_random();
+    if (sessao_arquivos_sd == 0) sessao_arquivos_sd = 1;
+    prazo_sessao_arquivos_sd = esp_timer_get_time() + VALIDADE_SESSAO_ARQUIVOS_US;
+    std::memcpy(resposta, &sessao_arquivos_sd, sizeof(sessao_arquivos_sd));
+    *tamanho_resposta = sizeof(sessao_arquivos_sd);
+    return RESPOSTA_COMANDO_OK;
+}
+
+codigo_resposta_comando_t responder_limpeza_sd(
+    DestinoUart origem, const uint8_t* carga, uint16_t tamanho_carga,
+    uint8_t* resposta, uint16_t* tamanho_resposta) {
+    if (origem != DestinoUart::Equipe) return RESPOSTA_COMANDO_NEGADO;
+    solicitacao_limpeza_sd_t pedido{};
+    if (tamanho_carga != sizeof(pedido)) return RESPOSTA_COMANDO_CARGA_INVALIDA;
+    std::memcpy(&pedido, carga, sizeof(pedido));
+    if (pedido.iniciar > 1) return RESPOSTA_COMANDO_CARGA_INVALIDA;
+    if (pedido.sessao == 0 || pedido.sessao != sessao_arquivos_sd ||
+        esp_timer_get_time() >= prazo_sessao_arquivos_sd) return RESPOSTA_COMANDO_NEGADO;
+    // A autorização vale para uma operação de limpeza ou consulta.
+    sessao_arquivos_sd = 0;
+    resposta_limpeza_sd_t resultado{};
+    const esp_err_t erro = servico_registro_sd_limpar(pedido.iniciar != 0, resultado);
+    if (erro != ESP_OK) return RESPOSTA_COMANDO_OCUPADO;
+    std::memcpy(resposta, &resultado, sizeof(resultado));
+    *tamanho_resposta = sizeof(resultado);
+    return RESPOSTA_COMANDO_OK;
+}
+
+template <codigo_comando_t Comando>
+codigo_resposta_comando_t responder_arquivo_sd(
+    DestinoUart origem, const uint8_t* carga, uint16_t tamanho_carga,
+    uint8_t* resposta, uint16_t* tamanho_resposta) {
+    if (origem != DestinoUart::Equipe) return RESPOSTA_COMANDO_NEGADO;
+    solicitacao_arquivo_sd_t pedido{};
+    uint8_t ordem = ARQUIVOS_SD_ORDEM_CARTAO;
+    if (tamanho_carga != sizeof(pedido)) {
+        if (Comando != COMANDO_CATALOGO_ARQUIVOS_SD || tamanho_carga != sizeof(solicitacao_catalogo_arquivo_sd_t))
+            return RESPOSTA_COMANDO_CARGA_INVALIDA;
+        ordem = carga[sizeof(pedido)];
+        if (ordem != ARQUIVOS_SD_MAIS_RECENTES) return RESPOSTA_COMANDO_CARGA_INVALIDA;
+    }
+    std::memcpy(&pedido, carga, sizeof(pedido));
+    if (!std::memchr(pedido.nome, 0, sizeof(pedido.nome))) return RESPOSTA_COMANDO_CARGA_INVALIDA;
+    uint32_t bytes = 0;
+    esp_err_t erro;
+    if constexpr (Comando == COMANDO_LISTAR_ARQUIVO_SD || Comando == COMANDO_CATALOGO_ARQUIVOS_SD) {
+        resposta_catalogo_arquivo_sd_t catalogo{};
+        erro = servico_registro_sd_listar_arquivos(pedido.tipo, pedido.posicao,
+            Comando == COMANDO_CATALOGO_ARQUIVOS_SD ? pedido.nome : "", catalogo, ordem);
+        if (erro == ESP_OK) {
+            if constexpr (Comando == COMANDO_CATALOGO_ARQUIVOS_SD) {
+                *tamanho_resposta = sizeof(catalogo);
+                std::memcpy(resposta, &catalogo, *tamanho_resposta);
+            } else {
+                *tamanho_resposta = sizeof(resposta_item_arquivo_sd_t);
+                std::memcpy(resposta, &catalogo.itens[0].arquivo, *tamanho_resposta);
+            }
+        }
+    } else {
+        using Trecho = std::conditional_t<Comando == COMANDO_LER_ARQUIVO_SD_RAPIDO,
+            resposta_trecho_rapido_arquivo_sd_t, resposta_trecho_arquivo_sd_t>;
+        Trecho trecho{};
+        size_t lidos = 0;
+        erro = servico_registro_sd_ler_arquivo(pedido.tipo, pedido.nome, pedido.posicao,
+                                             trecho.bytes, sizeof(trecho.bytes), lidos, bytes);
+        if (erro == ESP_OK) {
+            trecho.tamanho = bytes;
+            *tamanho_resposta = static_cast<uint16_t>(offsetof(Trecho, bytes) + lidos);
+            std::memcpy(resposta, &trecho, *tamanho_resposta);
+        }
+    }
+    if (erro == ESP_OK) return RESPOSTA_COMANDO_OK;
+    if (erro == ESP_ERR_INVALID_STATE) return RESPOSTA_COMANDO_OCUPADO;
+    if (erro == ESP_ERR_INVALID_ARG || erro == ESP_ERR_NOT_FOUND) return RESPOSTA_COMANDO_CARGA_INVALIDA;
+    return RESPOSTA_COMANDO_ERRO_INTERNO;
+}
+
+codigo_resposta_comando_t responder_registro_autonomia(
+    DestinoUart origem, const uint8_t* carga, uint16_t tamanho_carga,
+    uint8_t* resposta, uint16_t* tamanho_resposta) {
+    if (origem != DestinoUart::Equipe) return RESPOSTA_COMANDO_NEGADO;
+    if (tamanho_carga != 0) {
+        solicitacao_registro_autonomia_t pedido{};
+        if (tamanho_carga != sizeof(pedido)) return RESPOSTA_COMANDO_CARGA_INVALIDA;
+        std::memcpy(&pedido, carga, sizeof(pedido));
+        const auto resultado = converter_resultado_acao(servico_registro_sd_controlar_autonomia(pedido));
+        if (resultado != RESPOSTA_COMANDO_OK) return resultado;
+    }
+    auto dados = registro_autonomia::consultar();
+    dados.cartao_disponivel = servico_registro_telemetria_obter_estado().cartao_disponivel;
+    std::memcpy(resposta, &dados, sizeof(dados));
+    *tamanho_resposta = sizeof(dados);
     return RESPOSTA_COMANDO_OK;
 }
 
@@ -1123,22 +1323,37 @@ constexpr RegistroComando COMANDOS[] = {
     {COMANDO_OBTER_AJUSTES_DESENVOLVEDOR_EXTRAS, [](DestinoUart origem,
         const uint8_t* carga, uint16_t tamanho_carga, uint8_t* resposta, uint16_t* tamanho_resposta) {
         if (origem != DestinoUart::Equipe) return RESPOSTA_COMANDO_NEGADO;
-        if (tamanho_carga != 0 &&
-            (tamanho_carga != 1 || carga[0] != AJUSTES_EXTRAS_FORMATO_COM_LED))
+        if (tamanho_carga > 1 ||
+            (tamanho_carga == 1 && carga[0] != AJUSTES_EXTRAS_FORMATO_COM_LED &&
+             carga[0] != AJUSTES_EXTRAS_FORMATO_COM_ARMAMENTO &&
+             carga[0] != AJUSTES_EXTRAS_FORMATO_COM_AUTONOMIA &&
+             carga[0] != AJUSTES_EXTRAS_FORMATO_COM_MARCHAS))
             return RESPOSTA_COMANDO_CARGA_INVALIDA;
         const auto dados = ajustes_desenvolvedor_consultar_extras();
         static_assert(sizeof(dados) <= COMANDO_TAMANHO_MAXIMO_CARGA);
-        *tamanho_resposta = tamanho_carga == 0 ? AJUSTES_EXTRAS_TAMANHO_LEGADO : sizeof(dados);
+        *tamanho_resposta = tamanho_carga == 0 ? AJUSTES_EXTRAS_TAMANHO_LEGADO :
+            carga[0] == AJUSTES_EXTRAS_FORMATO_COM_LED ? AJUSTES_EXTRAS_TAMANHO_COM_LED :
+            carga[0] == AJUSTES_EXTRAS_FORMATO_COM_ARMAMENTO ? AJUSTES_EXTRAS_TAMANHO_COM_ARMAMENTO :
+            carga[0] == AJUSTES_EXTRAS_FORMATO_COM_AUTONOMIA ? AJUSTES_EXTRAS_TAMANHO_COM_AUTONOMIA :
+            sizeof(dados);
         std::memcpy(resposta, &dados, *tamanho_resposta);
         return RESPOSTA_COMANDO_OK;
     }},
     {COMANDO_OBTER_AJUSTES_DESENVOLVEDOR, responder_ajustes_desenvolvedor},
     {COMANDO_OBTER_CONTROLE_REMOTO, responder_controle_remoto},
+    {COMANDO_AUTORIZAR_ARQUIVOS_SD, autorizar_arquivos_sd},
+    {COMANDO_LISTAR_ARQUIVO_SD, responder_arquivo_sd<COMANDO_LISTAR_ARQUIVO_SD>},
+    {COMANDO_LER_ARQUIVO_SD, responder_arquivo_sd<COMANDO_LER_ARQUIVO_SD>},
+    {COMANDO_CATALOGO_ARQUIVOS_SD, responder_arquivo_sd<COMANDO_CATALOGO_ARQUIVOS_SD>},
+    {COMANDO_LER_ARQUIVO_SD_RAPIDO, responder_arquivo_sd<COMANDO_LER_ARQUIVO_SD_RAPIDO>},
+    {COMANDO_REGISTRO_AUTONOMIA, responder_registro_autonomia},
+    {COMANDO_LIMPAR_CARTAO_SD, responder_limpeza_sd},
     {COMANDO_PING, responder_ping},
     {COMANDO_OBTER_VERSAO, responder_versao},
     {COMANDO_OBTER_CAPACIDADES, responder_capacidades},
     {COMANDO_OBTER_SAUDE, responder_saude},
     {COMANDO_OBTER_TELEMETRIA, responder_telemetria},
+    {COMANDO_OBTER_CONSUMO_VEICULO, responder_consumo_veiculo},
     {COMANDO_OBTER_ESTADO_UART, responder_uart},
     {COMANDO_OBTER_ESTADO_OTA, responder_ota},
     {COMANDO_OBTER_ESTADO_WIFI, responder_wifi},

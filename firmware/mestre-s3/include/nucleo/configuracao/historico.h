@@ -40,16 +40,18 @@ constexpr std::size_t AMOSTRAS_HISTORICO_PSRAM   = 120;
 constexpr std::size_t AMOSTRAS_HISTORICO_INTERNO = 30;
 
 // Ponto de montagem, limite de arquivos simultâneos e caminhos no cartão.
-constexpr uint8_t MAXIMO_ARQUIVOS_ABERTOS_SD = 4;
+constexpr uint8_t MAXIMO_ARQUIVOS_ABERTOS_SD = 6;
 constexpr char PONTO_MONTAGEM_SD[]            = "/sdcard";
 constexpr char DIRETORIO_TELEMETRIA[]         = "/sdcard/telemetria";
 constexpr char DIRETORIO_TELEMETRIA_ENVIADA[] = "/sdcard/telemetria/enviados";
 constexpr char DIRETORIO_LOG_ESP[]            = "/sdcard/logs";
+constexpr char DIRETORIO_AUTONOMIA[]          = "/sdcard/autonomia";
 
 // Cadência dos registros de diagnóstico e duração das janelas de falha.
-constexpr uint32_t INTERVALO_LOG_ESP_MS         = 30000;
-constexpr uint32_t INTERVALO_LOG_FALHA_MS       = 2000;
-constexpr uint32_t INTERVALO_LOG_FALHA_GRAVE_MS = 1000;
+constexpr uint32_t INTERVALO_LOG_ESP_MS         = 300000;
+constexpr uint32_t JANELA_CONTEXTO_EVENTO_MS     = 5000;
+constexpr uint32_t JANELA_AGRUPAR_EVENTOS_MS     = 3000;
+constexpr uint32_t INTERVALO_REPETIR_LOG_SD_MS   = 30000;
 constexpr uint32_t JANELA_LOG_FALHA_MS       = 2U * 60U * 1000U;
 constexpr uint32_t JANELA_LOG_FALHA_GRAVE_MS = 5U * 60U * 1000U;
 

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <strings.h>
@@ -17,6 +18,20 @@ constexpr std::time_t UTC_MINIMA_VALIDA = 1704067200;  // 2024-01-01 UTC
 std::time_t relogio_utc_obter() {
     const std::time_t utc = std::time(nullptr);
     return utc >= UTC_MINIMA_VALIDA ? utc : 0;
+}
+
+void relogio_configurar_brasilia() {
+    // FatFs usa o fuso do processo para gravar e interpretar datas do diretório.
+    if (setenv("TZ", "BRT3", 1) == 0) tzset();
+    else ESP_LOGW(ETIQUETA, "Não foi possível configurar o fuso do FAT para Brasília");
+}
+
+bool relogio_formatar_brasilia(std::time_t instante, char* texto, std::size_t capacidade) {
+    std::tm data{};
+    if (instante < UTC_MINIMA_VALIDA) return false;
+    const std::time_t horario_brasilia = instante - 3 * 3600;
+    return gmtime_r(&horario_brasilia, &data) != nullptr &&
+        std::strftime(texto, capacidade, "%Y-%m-%dT%H:%M:%S-03:00", &data) != 0;
 }
 
 void relogio_http_processar_cabecalho(const char* chave, const char* valor) {

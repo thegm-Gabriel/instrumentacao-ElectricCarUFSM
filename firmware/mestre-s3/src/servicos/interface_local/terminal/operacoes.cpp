@@ -4,7 +4,6 @@
 #include <cstring>
 
 #include "esp_timer.h"
-#include "nucleo/configuracao/placa.h"
 #include "servicos/comunicacao/comandos_uart.h"
 #include "servicos/comunicacao/telemetria_uart.h"
 #include "servicos/comunicacao/wifi_sessoes.h"

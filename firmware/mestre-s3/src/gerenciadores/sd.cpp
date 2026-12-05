@@ -6,8 +6,10 @@
 #include "driver/spi_common.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
-#include "nucleo/configuracao/historico.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "nucleo/configuracao/placa.h"
+#include "nucleo/configuracao/historico.h"
 #include "sdmmc_cmd.h"
 
 namespace {
@@ -18,6 +20,7 @@ constexpr gpio_num_t PINO_MOSI = configuracao::PINO_SD_MOSI;
 constexpr gpio_num_t PINO_MISO = configuracao::PINO_SD_MISO;
 constexpr gpio_num_t PINO_CS = configuracao::PINO_SD_CS;
 bool barramento_iniciado = false;
+bool frequencia_reduzida = false;
 sdmmc_card_t* cartao = nullptr;
 
 bool pinos_validos_e_distintos() {
@@ -32,11 +35,11 @@ bool pinos_validos_e_distintos() {
     return validos && distintos;
 }
 
-bool vale_tentar_spi_mais_lento(esp_err_t erro) {
-    return erro == ESP_FAIL || erro == ESP_ERR_TIMEOUT ||
-           erro == ESP_ERR_INVALID_RESPONSE || erro == ESP_ERR_INVALID_CRC;
-}
 }  // namespace
+
+void gerenciador_cartao_sd_reduzir_frequencia() {
+    frequencia_reduzida = true;
+}
 
 esp_err_t gerenciador_cartao_sd_encerrar() {
     esp_err_t erro_desmontagem = ESP_OK;
@@ -55,11 +58,8 @@ esp_err_t gerenciador_cartao_sd_encerrar() {
 esp_err_t gerenciador_cartao_sd_iniciar() {
     if (cartao != nullptr) return ESP_OK;
     constexpr uint32_t frequencia_hz = configuracao::FREQUENCIA_SD_HZ;
-    constexpr uint32_t frequencia_alternativa_hz =
-        configuracao::FREQUENCIA_SD_ALTERNATIVA_HZ;
     if (configuracao::PONTO_MONTAGEM_SD[0] != '/' ||
         !pinos_validos_e_distintos() || frequencia_hz < 1000 ||
-        (frequencia_alternativa_hz != 0 && frequencia_alternativa_hz < 1000) ||
         configuracao::MAXIMO_ARQUIVOS_ABERTOS_SD == 0) {
         ESP_LOGE(ETIQUETA, "Configuração do cartão SD inválida");
         return ESP_ERR_INVALID_ARG;
@@ -67,7 +67,7 @@ esp_err_t gerenciador_cartao_sd_iniciar() {
 
     sdmmc_host_t host = SDSPI_HOST_DEFAULT();
     host.slot = PORTA_SPI_SD;
-    host.max_freq_khz = frequencia_hz / 1000U;
+    host.max_freq_khz = frequencia_reduzida ? SDMMC_FREQ_PROBING : frequencia_hz / 1000U;
 
     spi_bus_config_t barramento{};
     barramento.mosi_io_num = PINO_MOSI;
@@ -100,18 +100,18 @@ esp_err_t gerenciador_cartao_sd_iniciar() {
     montagem.max_files = configuracao::MAXIMO_ARQUIVOS_ABERTOS_SD;
     montagem.allocation_unit_size = 16U * 1024U;
 
-    const auto montar = [&]() {
-        return esp_vfs_fat_sdspi_mount(configuracao::PONTO_MONTAGEM_SD, &host,
-                                      &dispositivo, &montagem, &cartao);
-    };
-    erro = montar();
-    if (vale_tentar_spi_mais_lento(erro) &&
-        frequencia_alternativa_hz != 0 &&
-        frequencia_alternativa_hz < frequencia_hz) {
-        host.max_freq_khz = frequencia_alternativa_hz / 1000U;
-        ESP_LOGW(ETIQUETA, "Montagem falhou (%s); repetindo a %d kHz",
+    erro = esp_vfs_fat_sdspi_mount(configuracao::PONTO_MONTAGEM_SD, &host,
+                                   &dispositivo, &montagem, &cartao);
+    if (erro == ESP_ERR_INVALID_ARG || erro == ESP_ERR_INVALID_CRC ||
+        erro == ESP_ERR_INVALID_RESPONSE || erro == ESP_ERR_TIMEOUT || erro == ESP_FAIL) {
+        host.max_freq_khz = SDMMC_FREQ_PROBING;
+        ESP_LOGW(ETIQUETA, "Montagem SD falhou: %s; repetindo a %d kHz",
                  esp_err_to_name(erro), host.max_freq_khz);
-        erro = montar();
+        cartao = nullptr;
+        vTaskDelay(pdMS_TO_TICKS(100));
+        erro = esp_vfs_fat_sdspi_mount(configuracao::PONTO_MONTAGEM_SD, &host,
+                                      &dispositivo, &montagem, &cartao);
+        if (erro == ESP_OK) gerenciador_cartao_sd_reduzir_frequencia();
     }
     if (erro != ESP_OK) {
         cartao = nullptr;
@@ -121,11 +121,11 @@ esp_err_t gerenciador_cartao_sd_iniciar() {
         }
         ESP_LOGE(ETIQUETA, "Falha ao montar cartão SD a %d kHz: %s%s",
                  host.max_freq_khz, esp_err_to_name(erro),
-                 erro == ESP_FAIL ? " (confira o volume FAT/FAT32 e o log vfs_fat)" : "");
+                 erro == ESP_FAIL ? " (consulte sdspi, sdmmc e vfs_fat)" : "");
         return erro;
     }
 
-    ESP_LOGI(ETIQUETA, "Cartão SD montado em %s, limite SPI=%d kHz",
-             configuracao::PONTO_MONTAGEM_SD, host.max_freq_khz);
+    ESP_LOGI(ETIQUETA, "Cartão SD montado em %s, SPI efetivo=%d kHz, limite=%d kHz",
+             configuracao::PONTO_MONTAGEM_SD, cartao->real_freq_khz, host.max_freq_khz);
     return ESP_OK;
 }

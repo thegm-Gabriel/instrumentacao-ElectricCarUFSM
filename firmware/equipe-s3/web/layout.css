@@ -313,11 +313,8 @@ dialog { background: var(--card); }
 .command-actions .button { text-align: center; }
 .command-result { white-space: pre-wrap; }
 .ota-panel { margin-top: 18px; padding: 17px; border: 1px solid var(--line); border-radius: 12px; background: #122431; }
-.ota-panel-head strong { font-size: 14px; }
-.ota-summary { margin: 10px 0 14px; color: var(--muted); font-size: 13px; }
 .ota-targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .ota-target { min-width: 0; padding: 13px 14px; border: 1px solid #3a5264; border-radius: 11px; background: #1b3040; }
-.ota-target-head strong { font-size: 13px; }
 .ota-target-head .badge { padding: 3px 8px; font-size: 11px; }
 .ota-versions { min-height: 38px; margin: 11px 0 9px; color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
 .ota-progress { height: 6px; overflow: hidden; border-radius: 99px; background: #0e1c27; }
@@ -594,7 +591,6 @@ body { background: radial-gradient(ellipse 62% 34% at 10% 0%, #203b4a88, transpa
 .wifi-clients-panel { width: min(100%, 1120px); margin: 16px auto 0; padding: 20px 24px; border-color: #527165; }
 #visitantes .wifi-clients-panel { border-color: #736d58; }
 .wifi-clients-head { display: flex; justify-content: space-between; align-items: start; gap: 15px; }
-.wifi-clients-head h2 { margin: 0; font-size: 17px; }
 .wifi-clients-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
 .wifi-clients-summary { color: var(--green); font-size: 12px; font-weight: 650; white-space: nowrap; }
 #visitantes .wifi-clients-summary { color: var(--amber); }
@@ -609,7 +605,6 @@ body { background: radial-gradient(ellipse 62% 34% at 10% 0%, #203b4a88, transpa
 .wifi-client-row strong { font-size: 12px; font-variant-numeric: tabular-nums; }
 .wifi-client-row span { color: var(--muted); font-size: 11px; }
 .wifi-client-row .button { min-height: 34px; }
-.wifi-client-empty { margin: 9px 0 2px; color: var(--muted); font-size: 12px; }
 .command-action-heading { margin-top: 25px; }
 .command-card .button.secondary[data-master-action], #run-master-query { background: #315f74; border-color: #78acc1; color: #fff; }
 .command-card .button.secondary[data-master-action]:before, #run-master-query:before { content: '↗'; margin-right: 6px; font-weight: 700; }
@@ -632,10 +627,10 @@ body{position:relative;min-height:100vh;background-color:#0d1a27;background-imag
 body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.35;background:repeating-linear-gradient(118deg,transparent 0 71px,#a0c5dc08 72px,transparent 73px 144px);mask-image:radial-gradient(ellipse 85% 75% at 75% 12%,#000,transparent 90%)}
 .topbar, .container{position:relative;z-index:1}
 .topbar{background:#101e2bd9;backdrop-filter:blur(9px)}
-.command-jump{display:flex;flex-wrap:wrap;gap:7px;margin:-14px 0 23px}
-.command-jump button{min-height:32px;padding:5px 11px;border:1px solid #486678;border-radius:999px;background:#1c3443b8;color:#c6dce9;font-size:11px;font-weight:650}
-.command-jump button:hover,.command-jump button.active{border-color:#8bc4df;background:#2b5267;color:#fff}
-.command-jump button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+
+
+
 .connection-count .connection-link{border:0;background:transparent;color:var(--accent);font-size:12px;font-weight:650;white-space:nowrap;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}
 .connection-count .connection-link:hover{text-decoration-color:currentColor}
 .visitor-count .connection-link{color:var(--amber)}
@@ -651,45 +646,11 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .speed-scale{position:absolute;left:8%;right:8%;bottom:11px;display:flex;justify-content:space-between;color:#b9cede;font-size:10px;font-variant-numeric:tabular-nums}
 
 /* Ações de rede agrupadas pelo objetivo e separadas das leituras. */
-.wifi-master-card{border-color:#62848b;box-shadow:inset 3px 0 #81b8be}
-.wifi-master-card>.command-body{padding:18px 20px 21px}
-.wifi-state-row{display:flex;align-items:center;gap:10px}
-.wifi-state-row .command-result{flex:1;margin:0;padding:11px 14px;border-color:#4f727b;background:#152c3a;color:#e2eef3}
-.wifi-state-row .button{flex:none}
-.wifi-admin{display:grid;grid-template-columns:minmax(165px,.42fr) minmax(220px,1fr);align-items:center;gap:5px 14px;margin:15px 0;padding:12px 15px;border:1px solid #4d6170;border-radius:10px;background:#1a2d3c}
-.wifi-admin label{grid-row:1/3;color:#d9e8ee;font-size:12px;font-weight:680}
-.wifi-admin input{width:100%;min-width:0;height:39px;padding:8px 11px;border:1px solid #587486;border-radius:8px;background:#102635;color:var(--text)}
-.wifi-admin small{grid-column:2;color:var(--muted);font-size:10px}
 .wifi-form-error{margin:0 0 13px;padding:9px 12px;border:1px solid #9a6268;border-radius:9px;background:#4c3038;color:#f0cdd2;font-size:12px}
-.wifi-flow-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.wifi-step{min-width:0;padding:16px;border:1px solid #486372;border-radius:13px;background:linear-gradient(145deg,#1d3442,#192c3c)}
-.wifi-step:nth-child(2){border-color:#6f6958;background:linear-gradient(145deg,#2c3538,#1c2e3c)}
-.wifi-step:nth-child(3){border-color:#796060;background:linear-gradient(145deg,#30343c,#1c2d3a)}
-.wifi-step:nth-child(4){border-color:#5b7165;background:linear-gradient(145deg,#22363b,#1b2e3a)}
-.wifi-step-heading{display:flex;align-items:flex-start;gap:10px;min-height:51px;margin-bottom:13px}
-.wifi-step-heading>span{display:grid;place-items:center;flex:none;width:27px;height:27px;border:1px solid #648699;border-radius:50%;color:#b8d9e5;font-size:10px;font-weight:750}
-.wifi-step h3{margin:0;color:#edf4f5;font-size:14px}
-.wifi-step p{margin:3px 0 0;color:var(--muted);font-size:11px;line-height:1.45}
-.wifi-step .wifi-step-description{margin-bottom:14px}
-.wifi-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
-.wifi-step>label:not(.check-field){display:grid;gap:5px}
-.wifi-step .check-field{justify-content:flex-start;margin-top:10px;color:#dbe9ec}
 .wifi-step-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .wifi-step-actions .button{min-height:39px}
-.wifi-step .command-note{margin-top:12px;padding-top:9px;border-top:1px solid #49606b}
-.wifi-auto-row{display:flex;align-items:end;gap:9px}
-.wifi-auto-row label{flex:1}
-.wifi-auto-row .button{min-height:40px}
-.wifi-advanced{margin-top:14px;padding-top:11px;border-top:1px solid #4c665f}
-.wifi-advanced summary{cursor:pointer;color:#bce1d0;font-size:12px;font-weight:650}
-.wifi-advanced .wifi-field-grid{margin:12px 0}
-.wifi-master-card .button.secondary[data-master-action]{background:#31627a;border-color:#82b7ca}
-.wifi-master-card .button.danger[data-master-action]{background:#754d56;border-color:#ad7881}
-.wifi-master-card .button[data-master-action]:before{content:none}
 .ap-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
 .ap-grid .wifi-clients-panel{width:100%;margin:0;padding:18px 20px}
-.wifi-clients-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap;justify-content:flex-end}
-.wifi-clients-actions .button{min-height:31px;padding:5px 10px;font-size:11px}
 .ap-grid .wifi-client-settings{align-items:end}
 .ap-grid .wifi-client-settings label{min-width:210px}
 .ap-grid .wifi-client-settings input{width:112px}
@@ -700,7 +661,6 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .wifi-client-feedback{margin:0 0 10px;padding:8px 10px;border:1px solid #547f67;border-radius:8px;background:#1e3b32;color:#c5e6d1;font-size:11px}
 .wifi-client-feedback.bad{border-color:#925f66;background:#443039;color:#efcbd0}
 .ota-command-card{border-color:#766b56;box-shadow:inset 3px 0 #d7b979}
-.operation-command-card{border-color:#5a6e64;box-shadow:inset 3px 0 #8bc7a6}
 .ota-action-layout{display:grid;grid-template-columns:.85fr 1.35fr .7fr;gap:10px}
 .ota-action-step{display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding:13px 15px;border:1px solid #665c4b;border-radius:11px;background:#28323a}
 .ota-action-step strong{font-size:12px}
@@ -711,25 +671,15 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .ota-action-step>.button{min-height:37px}
 .ota-command-card .ota-panel{margin-top:15px}
 .ota-command-card .command-note{margin-top:12px}
-.operation-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
-.operation-actions>div{display:flex;flex-direction:column;align-items:flex-start;padding:14px 15px;border:1px solid #4c675e;border-radius:11px;background:#20343a}
-.operation-actions>div:last-child{border-color:#71595a;background:#2d343a}
-.operation-actions strong{font-size:12px}
-.operation-actions p{flex:1;margin:5px 0 12px;color:var(--muted);font-size:11px;line-height:1.45}
-.operation-actions .button{min-height:37px}
-.operation-advanced{margin-top:15px;padding-top:13px;border-top:1px solid #4b645e}
-.operation-advanced>summary{cursor:pointer;color:#bce0cc;font-size:12px;font-weight:650}
-.operation-advanced .command-fields{margin-top:13px}
-@media(max-width:1040px){.ota-action-layout{grid-template-columns:1fr 1fr}.ota-cancel-step{grid-column:1/-1}.operation-actions{grid-template-columns:1fr 1fr}.operation-actions>div:last-child{grid-column:1/-1}}
-@media(max-width:760px){.ota-action-layout,.operation-actions{grid-template-columns:1fr}.ota-cancel-step,.operation-actions>div:last-child{grid-column:auto}.ota-authorize-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1040px){.ota-action-layout{grid-template-columns:1fr 1fr}.ota-cancel-step{grid-column:1/-1}}
+@media(max-width:760px){.ota-action-layout{grid-template-columns:1fr}.ota-cancel-step{grid-column:auto}.ota-authorize-actions{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:1040px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.speed-card{grid-column:1/-1}.speed-instrument{width:260px}.ap-grid{grid-template-columns:1fr}}
-@media(max-width:760px){body{background-attachment:scroll}body::before{position:absolute}.wifi-flow-grid{grid-template-columns:1fr}.wifi-admin{grid-template-columns:1fr}.wifi-admin label,.wifi-admin small{grid-column:1;grid-row:auto}.speed-card{min-height:218px}}
-@media(max-width:510px){.metrics{grid-template-columns:1fr}.wifi-state-row{align-items:stretch;flex-direction:column}.wifi-field-grid{grid-template-columns:1fr}.wifi-step{padding:14px}.wifi-auto-row{align-items:stretch;flex-direction:column}.wifi-master-card>.command-body{padding:14px}.speed-card{padding:15px 17px}}
+@media(max-width:760px){body{background-attachment:scroll}body::before{position:absolute}.speed-card{min-height:218px}}
+@media(max-width:510px){.metrics{grid-template-columns:1fr}.speed-card{padding:15px 17px}}
 
 /* Ajustes finos para leitura, instrumento e telas estreitas. */
 
-.command-jump{justify-content:center;width:min(100%,990px);margin:-8px auto 24px;gap:8px}
-.command-jump button{min-height:35px;padding:7px 13px;font-size:12px}
+
 .metrics{gap:14px}
 .speed-card{min-height:246px;padding:19px 22px 16px;border-color:#6c98af}
 .speed-instrument{width:min(100%,272px);height:158px;margin:7px auto 0}
@@ -752,8 +702,8 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .command-card button,.wifi-client-settings button{font-size:12px}
 @media(max-width:760px){
   .container{padding-top:27px}
-  .command-jump{margin:0 auto 21px;gap:6px}
-  .command-jump button{min-height:34px;padding:6px 10px;font-size:11px}
+
+
   .speed-card{min-height:238px;padding:18px 20px 16px}
   .speed-instrument{width:min(100%,275px)}
   .metric-card{min-height:130px}
@@ -920,9 +870,9 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .device-history-section{margin-top:16px}
 .device-chart-head label{font-size:12px}
 .device-chart-head select{height:40px;font-size:13px}
-.command-jump{margin:0 auto 24px}
+
 [data-scroll-to]{border-radius:10px}
-#command-overview,#sync-card,#wifi-master,#wifi-local,#ota-command,#operation-command{scroll-margin-top:20px}
+#command-overview,#sync-card,#wifi-master,#wifi-local,#ota-command{scroll-margin-top:20px}
 .command-card>summary{min-height:60px;padding:17px 20px;font-size:16px}
 .command-card>summary span{font-size:12px}
 .command-body{padding:20px}
@@ -939,11 +889,6 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
 .command-stages>div{padding:13px 16px;border-radius:10px}
 .command-stages strong{line-height:1.4}
 .wifi-choice-note{margin:18px 0 14px;color:#c9dce6;font-size:13px;line-height:1.5}
-.wifi-admin-disclosure{margin-top:15px;padding:12px 14px;border:1px solid #5d7080;border-radius:10px}
-.wifi-admin-disclosure summary{cursor:pointer;color:#c8ddea;font-size:13px}
-.wifi-admin-disclosure .wifi-admin{margin-top:14px}
-.wifi-step-heading h3{font-size:15px}
-.wifi-step-heading p,.wifi-step-description,.operation-actions p,.ota-action-step p{font-size:12px;line-height:1.55}
 .wifi-client-settings p,.wifi-client-checked{font-size:12px}
 .wifi-client-row strong,.wifi-client-row span{overflow-wrap:anywhere}
 .command-result{font-size:12px;padding:12px 14px;white-space:pre-wrap}
@@ -1004,8 +949,8 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;opa
  .device-glance{grid-template-columns:1fr}
  .device-glance>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
  .device-glance strong{margin-top:0}
- .command-jump{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:7px}
- .command-jump button{min-height:42px;padding:8px;font-size:12px}
+
+
  .command-card>summary{padding:16px}
  .command-body{padding:16px}
  .command-card input:not([type=checkbox]),.command-card select,.device-chart-controls select{font-size:16px}
@@ -1191,7 +1136,8 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
 .speed-card-body{display:flex;flex:1;flex-direction:column;justify-content:center;width:100%;min-height:0}
 .speed-card-body .speed-instrument{flex:none;margin:0 auto 4px}
 .speed-card-body .pedal-meters{flex:none;margin:9px 0 0}
-.speed-peak-label{position:absolute;inset-block-start:12px;inset-inline-end:16px;z-index:1;pointer-events:none;color:#ffb4a7;font-size:11px;font-weight:650;letter-spacing:.025em;opacity:0;transition:opacity .28s ease}
+.speed-card-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 10px}
+.speed-peak-label{color:#ffb4a7;font-size:11px;font-weight:650;opacity:0;transition:opacity .28s ease}
 .speed-peak-label.is-visible{opacity:1}
 .speed-arc .arc-track{stroke:#54778b}.speed-arc .arc-fill{stroke:url(#speed-gradient);transition:none;filter:drop-shadow(0 0 4px #66dcce35)}
 .speed-tick{stroke:#95b9c9;stroke-width:1.15;opacity:.55}.speed-tick.major{stroke:#cae5ed;stroke-width:1.6;opacity:.86}
@@ -1211,11 +1157,8 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
 .power-rail-track{position:relative;height:8px;border:1px solid #527084;border-radius:999px;background:#0c2635;overflow:visible}
 .power-rail-fill{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(to right,#5adbb5,#c5dd8a 35%,#ffc46d 75%,#f49471);clip-path:inset(0 calc(100% - var(--fill-level,0%)) 0 0)}
 .metric-power.is-regen .power-rail-fill{background:linear-gradient(to right,#80cbe5,#a8b4ef 45%,#bd9dee)}
-.power-peak-marker,.meter-peak-marker{position:absolute;top:-2px;bottom:-2px;width:2px;border-radius:999px;background:#f4f9ff;box-shadow:0 0 5px #ffffffa0;opacity:0;pointer-events:none}
-.meter-peak-marker{background:#ffe1dc;box-shadow:0 0 5px #ffb3b4aa}
-.power-peak-marker.is-visible,.meter-peak-marker.is-visible{animation:meter-peak 1s ease-out both}
-@keyframes meter-peak{0%{opacity:0}12%{opacity:1}63%{opacity:1}100%{opacity:0}}
-@media(prefers-reduced-motion:reduce){.power-peak-marker.is-visible,.meter-peak-marker.is-visible{animation:none;opacity:1}}
+.power-peak-marker,.meter-peak-marker{position:absolute;z-index:1;inset-block:-3px;width:3px;transform:translateX(-50%);border-radius:999px;background:#f4f9ff;box-shadow:0 0 0 1px #102938;visibility:hidden;pointer-events:none}
+.power-peak-marker.is-visible,.meter-peak-marker.is-visible{visibility:visible}
 .quick-strip{margin-top:14px;border-color:#4d7080;background:linear-gradient(110deg,#1a3546,#182e3f)}
 .quick-strip>div{padding:15px 17px}.quick-strip span{color:#adc5d1}.quick-strip strong{font-size:14px}
 .connection-strip{margin-top:14px}.connection-count{padding:16px 20px;background:linear-gradient(110deg,#1c3848,#172c3d)}
@@ -1240,6 +1183,12 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
 @media(min-width:1051px){
   .speed-card-body .pedal-meters{width:min(100%,640px);margin-left:auto;margin-right:auto}
 }
+.speed-context{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(100%,640px);margin:16px auto 0;padding:10px 0 0;border-top:1px solid var(--line)}
+.speed-context>div+div{border-left:1px solid var(--line);padding-left:14px}
+.speed-context dt{font-size:11px;color:var(--muted)}
+.speed-context dd{margin:2px 0 0;font-size:clamp(13px,2vw,16px);font-weight:700;font-variant-numeric:tabular-nums}
+.speed-context .gear-readout{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px}
+.speed-context .gear-readout .badge{padding:2px 7px;white-space:normal;line-height:1.35}
 @media(max-width:1250px){.chart-grid{grid-template-columns:1fr}}
 @media(max-width:760px){.chart-card .chart-wrap{height:250px;min-height:250px}}
 @media(max-width:510px){.chart-card .chart-wrap{height:228px;min-height:228px}}
@@ -1269,8 +1218,8 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
 .metrics>.metric-current{--current-red:0%;--current-heat:0;border-color:color-mix(in srgb,#ef727c var(--current-red),#4e90aa);box-shadow:inset 3px 0 color-mix(in srgb,#f48188 var(--current-red),#69c9df);background:radial-gradient(ellipse 75% 90% at 95% 12%,rgba(244,84,95,var(--current-heat)),transparent 80%),linear-gradient(135deg,#1b3443,#172c3c 80%)}
 .metrics>.metric-current.is-regen{border-color:#8078b6;box-shadow:inset 3px 0 #ad9de8;background:radial-gradient(ellipse 75% 90% at 95% 12%,#9381ea2c,transparent 80%),linear-gradient(135deg,#1b3443,#172c3c 80%)}
 .metrics>.metric-current .metric-value strong{color:color-mix(in srgb,#ffc3c3 var(--current-red),#f5fbfd)}
-.current-meter{position:relative;height:8px;overflow:hidden;border:1px solid #4d7384;border-radius:999px;background:#102938}
-.current-meter>span{position:absolute;inset:0;background:linear-gradient(to right,#5bd4da 0%,#8ed7b4 12%,#f0bf82 22%,#f27679 58%,#e75365 100%);clip-path:inset(0 calc(100% - var(--fill-level,0%)) 0 0)}
+.current-meter{position:relative;height:8px;border:1px solid #4d7384;border-radius:999px;background:#102938}
+.current-meter>span{position:absolute;inset:0;border-radius:inherit;background:linear-gradient(to right,#5bd4da 0%,#8ed7b4 12%,#f0bf82 22%,#f27679 58%,#e75365 100%);clip-path:inset(0 calc(100% - var(--fill-level,0%)) 0 0)}
 .metric-current.is-regen .current-meter>span{background:linear-gradient(to right,#79c9e4,#b7a2ef)}
 #mpu-accel-row dd{font-variant-numeric:tabular-nums}
 
@@ -1297,11 +1246,10 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
   font-size:10px;font-weight:720;line-height:1.2;white-space:nowrap;
 }
 .metrics>.metric-power,.metrics>.metric-current{position:relative}
-.meter-peak-label{position:absolute;top:13px;right:16px;max-width:55%;padding:4px 8px;border:1px solid #718a94;border-radius:999px;background:#1c3544e8;color:#d9eaf0;font-size:10px;font-weight:670;line-height:1.2;white-space:nowrap;opacity:0;pointer-events:none;font-variant-numeric:tabular-nums}
+.meter-peak-label{padding:2px 8px;border:1px solid #718a94;border-radius:999px;background:#1c3544;color:#d9eaf0;font-size:11px;font-weight:670;line-height:1.25;visibility:hidden;font-variant-numeric:tabular-nums}
 .meter-peak-label.is-regen{border-color:#9f8ac5;color:#e0d3ff}
 .meter-peak-label.is-elevated{border-color:#d8878e;color:#ffcfcd}
-.meter-peak-label.is-visible{animation:meter-peak 1s ease-out both}
-@media(prefers-reduced-motion:reduce){.meter-peak-label.is-visible{animation:none;opacity:1}}
+.meter-peak-label.is-visible{visibility:visible}
 
 /* Identidade NEXUS e estados compartilhados pelo painel. */
 .brand-mark {
@@ -1337,17 +1285,12 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
   border:1px solid var(--line);border-radius:9px;background:var(--inner);color:var(--accent);
 }
 .theme-toggle:hover {border-color:var(--accent);background:var(--card)}
-.theme-icon {font:22px/1 system-ui,sans-serif}
-.theme-moon,[data-theme="light"] .theme-sun {display:none}
-[data-theme="light"] .theme-moon {display:block}
 .system-health {
   display:flex;align-items:center;gap:8px;flex:none;
   min-height:40px;padding:4px 10px;border:1px solid var(--state-edge);border-radius:9px;
   background:var(--state-bg);color:var(--state-text);text-align:left;line-height:1.15;
 }
-.system-health small,.system-health strong {display:block}
-.system-health small {font-size:10px;color:var(--state-accent)}
-.system-health strong {font-size:12px;font-weight:720;margin-top:2px}
+.system-health strong {display:block;font-size:12px;font-weight:720}
 .system-health .health-indicator {width:7px;height:7px;border-radius:50%;background:var(--state-accent);flex:none}
 .system-health:hover {border-color:var(--state-accent)}
 .global-toast.message-state,#controle .critical-stop-note.message-state,
@@ -1442,7 +1385,7 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
   line-height: 1.25;
   overflow-wrap: anywhere;
 }
-.remote-readings .remote-stop-reading {
+.remote-readings .remote-traction-reading {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1450,13 +1393,13 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
   min-height: 46px;
   gap: 10px;
 }
-.remote-stop-reading dd { text-align: end; }
+.remote-traction-reading dd { text-align: end; }
 .remote-stop-reading.is-stopped {
   border-color: #b97880;
   background: linear-gradient(110deg, #57333e, #332e3c);
 }
 .remote-stop-reading.is-stopped dd { color: #ffd4d8; }
-#remote-checked { margin: 0; color: #a8c0cc; font-size: 11px; }
+#remote-reading-warning { margin: 0; color: #a8c0cc; font-size: 11px; }
 
 .critical-control-grid, .critical-support {
   display: grid;
@@ -1547,7 +1490,9 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
 #reverse-permission-state { color: var(--muted); font-size: 11px; }
 .critical-release, .pedal-config { display: grid; gap: 10px; }
 .critical-release p, .pedal-config p { margin: 0; color: #b8d2dd; font-size: 12px; line-height: 1.5; }
-.critical-release .button { width: 100%; min-height: 44px; }
+.critical-release .button { min-height: 44px; min-width: 100px; }
+.remote-control>.critical-release{grid-template-columns:minmax(0,1fr) auto;align-items:center;margin:12px 0 var(--control-gap);padding:12px 14px;border:1px solid var(--line);border-radius:9px}
+.remote-control>.critical-release p+p{margin-top:6px}
 #remote-rearm-wait { color: #ffdfab; font-variant-numeric: tabular-nums; }
 .pedal-config-intro { display: grid; gap: 5px; }
 #remote-pedal-status { color: #8cdbed; }
@@ -1563,8 +1508,62 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
 @media (min-width: 761px) and (max-width: 1050px) {
   .critical-support { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (min-width: 1051px) {
-  .critical-control-grid { grid-template-columns: minmax(0, 1.75fr) minmax(260px, 1fr); }
+.autonomy-layout{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(240px,1fr);gap:24px;align-items:start}
+.autonomy-layout.is-recording{grid-template-columns:minmax(0,42rem);justify-content:center}
+.autonomy-setup,.autonomy-section{display:grid;gap:10px;min-width:0}
+.autonomy-setup{gap:18px}
+.autonomy-section{margin:0;padding:12px 0 0;border:0;border-top:1px solid var(--line)}
+.autonomy-section legend{padding-right:10px;color:var(--text);font-size:13px;font-weight:700}
+.autonomy-section .command-fields{margin:0;padding:0;border:0}
+.autonomy-section label small{color:var(--muted);font-weight:400}
+.autonomy-section input,.autonomy-section select{min-width:0}
+.autonomy-choices{display:flex;flex-wrap:wrap;gap:6px}
+.autonomy-choices label{position:relative;display:block;cursor:pointer}
+.autonomy-choices input{position:absolute;inline-size:1px;block-size:1px;opacity:0}
+.autonomy-choices span{display:block;padding:9px 11px;border:1px solid var(--line);border-radius:6px;color:var(--muted);font-size:12px;font-weight:600}
+.autonomy-choices input:checked+span{border-color:var(--accent);color:var(--text);background:var(--inner)}
+.autonomy-choices input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.autonomy-choices input:disabled+span{opacity:.6;cursor:not-allowed}
+.autonomy-with-unit{display:flex;align-items:stretch;min-width:0}
+.autonomy-with-unit input{flex:1;border-radius:6px 0 0 6px}
+.autonomy-with-unit span{display:grid;place-items:center;padding:0 12px;border:1px solid var(--line);border-left:0;border-radius:0 6px 6px 0;color:var(--muted);background:var(--inner)}
+:is(#autonomy-time-limit,#autonomy-distance-limit){max-width:15rem}
+.autonomy-monitor{display:grid;justify-items:start;gap:16px;padding:20px;border:1px solid var(--line);border-radius:10px;background:var(--inner)}
+.autonomy-monitor .badge{white-space:normal}
+.autonomy-timer{display:grid;gap:2px;min-width:0}
+.autonomy-timer>span,.autonomy-timer small{color:var(--muted);font-size:12px}
+.autonomy-timer small{overflow-wrap:anywhere}
+.autonomy-measurement{display:grid;gap:7px;width:100%}
+.autonomy-measurement progress{width:100%;height:8px;accent-color:var(--green)}
+.autonomy-feedback:empty{display:none}
+.autonomy-clock{color:var(--text);font-size:clamp(36px,5vw,58px);line-height:1.05;font-weight:750;letter-spacing:-.045em;font-variant-numeric:tabular-nums}
+.is-recording .autonomy-clock{color:var(--green)}
+.autonomy-actions{display:grid;width:100%;gap:7px}
+.autonomy-actions button{min-height:43px}
+.autonomy-actions .autonomy-stop{min-height:48px;background:#ffd28a;border-color:#ffd28a;color:#2a1c0c;font-size:14px}
+.autonomy-result{margin-top:24px;border-top:1px solid var(--line);padding-top:20px}
+.autonomy-result-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.autonomy-result-head>div{display:flex;flex-wrap:wrap;gap:7px}
+.autonomy-result h3{margin:0}
+#autonomy-result-fields{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0 16px;margin:0}
+#autonomy-result-fields>div{display:grid;align-content:start;gap:6px;padding:12px 2px;border-bottom:1px solid var(--line);min-width:0}
+#autonomy-result-fields>div:nth-child(-n+3){grid-column:span 2;background:var(--inner);border:1px solid var(--line);border-top:2px solid var(--accent);border-radius:8px;margin-bottom:6px;padding:14px 16px}
+#autonomy-result-fields dt{color:var(--muted);font-size:12px;line-height:1.4}
+#autonomy-result-fields dd{margin:0;color:var(--text);font-size:14px;font-weight:650;line-height:1.25;font-variant-numeric:tabular-nums}
+#autonomy-result-fields>div:nth-child(-n+3) dd{font-size:clamp(17px,2vw,28px);letter-spacing:-.025em}
+.autonomy-monitor{border-top:2px solid var(--accent)}
+.is-recording .autonomy-monitor{border-top-color:var(--green)}
+@media(max-width:760px){
+  #autonomy-result-fields{grid-template-columns:repeat(3,minmax(0,1fr));gap:0 10px}
+  #autonomy-result-fields>div:nth-child(-n+3){grid-column:auto;padding:12px 9px}
+}
+@media(max-width:400px){
+  #autonomy-result-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #autonomy-result-fields>div:first-child{grid-column:1/-1}
+}
+@media(max-width:760px){
+  .autonomy-layout{grid-template-columns:minmax(0,1fr);gap:18px}
+  .autonomy-monitor{padding:16px}
 }
 
 @media(max-width:760px) {
@@ -2126,7 +2125,7 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
 :root[data-theme="light"] .critical-readings :is(dt, small) { color: var(--muted); }
 :root[data-theme="light"] .critical-readings dd { color: var(--text); }
 :root[data-theme="light"] #controle .critical-stop-symbol { color: var(--state-accent); background: transparent; border-color: var(--state-edge); }
-:root[data-theme="light"] :is(.remote-readings dt, #remote-checked, .critical-release p, .pedal-config p) { color: var(--muted); }
+:root[data-theme="light"] :is(.remote-readings dt, #remote-reading-warning, .critical-release p, .pedal-config p) { color: var(--muted); }
 :root[data-theme="light"] .remote-readings dd { color: var(--text); }
 :root[data-theme="light"] .remote-stop-reading.is-stopped { background: var(--error-bg); border-color: var(--error-edge); }
 :root[data-theme="light"] .remote-stop-reading.is-stopped dd { color: var(--red); }
@@ -2151,7 +2150,6 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
   --command-line: var(--line);
   --command-accent: var(--accent);
 }
-:root[data-theme="light"] #comandos .command-jump button:is(:hover, .active),
 :root[data-theme="light"] #comandos :is(.command-card, .fold-panel)[open] > summary {
   color: var(--text);
   border-color: var(--edge-strong);
@@ -2160,32 +2158,1204 @@ body::before{opacity:.56;background:radial-gradient(circle,#87cce01a .8px,transp
 :root[data-theme="light"] #comandos .command-card > summary span { color: var(--muted); }
 :root[data-theme="light"] #comandos :is(.ota-panel, .ota-target, .sync-stats > div) { background: var(--inner); border-color: var(--line); }
 :root[data-theme="light"] #comandos :is(.ota-progress, .sync-progress) { background: var(--inset); }
-:root[data-theme="light"] #comandos .operation-actions > div:last-child { background: var(--error-bg); border-color: var(--error-edge); }
 :root[data-theme="light"] #comandos .simulator-sources .button[aria-pressed="true"] { background: var(--success-bg); border-color: var(--success-edge); color: var(--green); }
-:root[data-theme="light"] #comandos .operation-advanced > summary { color: var(--green); }
-:root[data-theme="light"] :is(.button.secondary:not([data-master-action]), .command-heading-controls select, .device-chart-controls select, .wifi-admin input, .command-card select, .command-card input:not([type="checkbox"])) {
+:root[data-theme="light"] :is(.button.secondary:not([data-master-action]), .command-heading-controls select, .device-chart-controls select, .command-card select, .command-card input:not([type="checkbox"])) {
   background: var(--inner);
   border-color: var(--edge-strong);
   color: var(--text);
 }
-:root[data-theme="light"] :is(.command-stages > div, .command-history-card .command-run, .wifi-admin, .wifi-client-settings, .wifi-client-row, .fold-panel > .ap-grid > .card, .wifi-step) {
+:root[data-theme="light"] :is(.command-stages > div, .command-history-card .command-run, .wifi-client-settings, .wifi-client-row, .fold-panel > .ap-grid > .card) {
   background: var(--inner);
   border-color: var(--line);
 }
-:root[data-theme="light"] :is(#visitantes .wifi-client-settings, #visitantes .wifi-client-row, .wifi-step:nth-child(2)) { background: var(--warning-bg); border-color: var(--warning-edge); }
-:root[data-theme="light"] .wifi-step:nth-child(3) { background: var(--error-bg); border-color: var(--error-edge); }
-:root[data-theme="light"] .wifi-step:nth-child(4) { background: var(--success-bg); border-color: var(--success-edge); }
-:root[data-theme="light"] :is(.fold-panel > summary, .command-card > summary, .wifi-admin label, .wifi-step h3, .wifi-step .check-field, .wifi-admin-disclosure summary, .wifi-advanced summary) { color: var(--text); }
+:root[data-theme="light"] :is(#visitantes .wifi-client-settings, #visitantes .wifi-client-row) { background: var(--warning-bg); border-color: var(--warning-edge); }
+:root[data-theme="light"] :is(.fold-panel > summary, .command-card > summary) { color: var(--text); }
 :root[data-theme="light"] :is(.fold-panel > summary, .command-card > summary):hover,
 :root[data-theme="light"] :is(.fold-panel, .command-card)[open] > summary { background: var(--inner); border-color: var(--line); }
-:root[data-theme="light"] :is(.command-result, .wifi-state-row .command-result) { background: var(--inner); border-color: var(--line); color: var(--muted); }
+:root[data-theme="light"] .command-result { background: var(--inner); border-color: var(--line); color: var(--muted); }
 :root[data-theme="light"] .command-result.success { color: var(--green); border-color: var(--success-edge); }
 :root[data-theme="light"] .command-result.error { color: var(--red); border-color: var(--error-edge); }
 :root[data-theme="light"] .wifi-choice-note { color: var(--muted); }
-:root[data-theme="light"] .wifi-step-heading > span,
 :root[data-theme="light"] .fold-panel > summary::after { color: var(--accent); }
 
 :root[data-theme="light"] .device-page .device-dashboard { --device-edge: var(--line); --device-panel: var(--card); }
 :root[data-theme="light"] .device-page :is(.device-metrics > div, .health-diagnostics-body li) { background: var(--inner); }
 :root[data-theme="light"] :is(#mestre, #equipe, #visitantes).device-page .device-chart-controls select { background: var(--inner); border-color: var(--edge-strong); }
 :root[data-theme="light"] .device-page .device-facts-grid dl > div { border-color: var(--line); }
+
+#comandos {
+  --workspace-nav: #102330;
+  --workspace-panel: #172f3d;
+  --workspace-edge: #3c5a6b;
+  --workspace-current: #234553;
+  --workspace-hover: #1a3543;
+  --workspace-pad: clamp(16px, 2.25vw, 30px);
+  max-width: 1240px;
+}
+:root[data-theme="light"] #comandos {
+  --workspace-nav: var(--inner);
+  --workspace-panel: var(--card);
+  --workspace-edge: var(--line);
+  --workspace-current: var(--selected);
+  --workspace-hover: var(--inset);
+}
+#comandos > .page-heading { margin-bottom: 19px; }
+#comandos .command-workspace {
+  display: grid;
+  grid-template-columns: clamp(198px, 21vw, 236px) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(14px, 2vw, 26px);
+}
+#comandos .command-sidebar {
+  position: sticky;
+  top: 16px;
+  min-width: 0;
+}
+#comandos #command-menu-toggle { display: none; }
+#comandos #command-nav {
+  display: grid;
+  gap: 10px;
+  max-block-size: calc(100dvh - 32px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--workspace-edge) transparent;
+  padding: 12px 10px;
+  border: 1px solid var(--workspace-edge);
+  border-radius: 12px;
+  background: var(--workspace-nav);
+}
+#comandos .command-nav-group {
+  display: grid;
+  gap: 2px;
+}
+#comandos .command-nav-group + .command-nav-group {
+  padding-top: 9px;
+  border-top: 1px solid var(--workspace-edge);
+}
+#comandos .command-nav-group h2 {
+  margin: 0;
+  padding: 1px 11px 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.5;
+}
+#comandos [data-command-link] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 10px 6px 11px;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+}
+#comandos [data-command-link]:hover { background: var(--workspace-hover); }
+#comandos [data-command-link][aria-current="page"] {
+  background: var(--workspace-current);
+  color: var(--command-accent);
+  font-weight: 700;
+}
+#comandos [data-command-link][aria-current="page"]::before {
+  position: absolute;
+  inset: 7px auto 7px 0;
+  width: 3px;
+  border-radius: 4px;
+  background: var(--accent);
+  content: "";
+}
+#comandos :is([data-command-link], #command-menu-toggle, #command-menu-close):focus-visible {
+  outline-offset: -2px;
+}
+#comandos .command-workspace-content {
+  min-width: 0;
+  container-type: inline-size;
+}
+#comandos .command-view {
+  min-width: 0;
+  min-height: clamp(320px, 50vh, 480px);
+  border: 1px solid var(--workspace-edge);
+  border-radius: 14px;
+  background: var(--workspace-panel);
+  scroll-margin-top: 14px;
+}
+#comandos .command-view-heading {
+  padding: calc(var(--workspace-pad) - 2px) var(--workspace-pad) 18px;
+  border-bottom: 1px solid var(--workspace-edge);
+}
+#comandos .command-view-heading h2 {
+  margin: 0;
+  font-size: clamp(22px, 2.7vw, 33px);
+  font-weight: 730;
+  line-height: 1.15;
+  letter-spacing: -.035em;
+}
+#comandos .command-view-heading p {
+  max-width: 64ch;
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+#comandos .command-view > :is(.command-card, .sync-card, .simulator-card, .command-overview, .command-history-card, .developer-archives) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+#comandos .command-view > .command-card { padding: 0; }
+#comandos .command-view .command-body { padding: var(--workspace-pad); }
+#comandos .command-view > :is(.sync-card, .simulator-card, .command-overview, .command-history-card, .developer-archives, .ap-grid) {
+  padding: var(--workspace-pad);
+}
+#comandos .command-view .command-repeated-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#comandos .command-view .command-inline { gap: 10px; }
+#comandos #master-queries .command-result { margin-top: 18px; }
+#comandos #master-queries .command-inline select { width: 100%; }
+#comandos :is(.sensor-view-heading, .autonomy-monitor-head) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+#comandos :is(.autonomy-monitor, .developer-section-head, #ota-command) h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.3;
+}
+#comandos .developer-section-head h3 { margin-bottom: 4px; }
+#sensor-command { --sensor-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(6rem, .65fr) .65rem; }
+#sensor-command .sensor-vehicle {
+  border: 1px solid var(--workspace-edge);
+  border-radius: 10px;
+  background: var(--command-inset);
+}
+#sensor-command .sensor-readouts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 16px 0;
+}
+#sensor-command .sensor-readouts > div { min-width: 0; padding: 0 clamp(9px, 2cqw, 18px); }
+#sensor-command .sensor-readouts > div + div { border-inline-start: 1px solid var(--workspace-edge); }
+#sensor-command .sensor-readouts dt { color: var(--muted); font-size: 12px; line-height: 1.3; }
+#sensor-command .sensor-readouts dd {
+  margin: 5px 0 0;
+  font-size: clamp(16px, 3.8cqw, 32px);
+  font-weight: 720;
+  letter-spacing: -.035em;
+  line-height: 1.16;
+  overflow-wrap: anywhere;
+}
+#sensor-command .sensor-readouts .is-unavailable {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: clamp(13px, 2.8cqw, 19px);
+  font-weight: 550;
+  letter-spacing: 0;
+}
+#sensor-command #sensor-reverse-selected { font-size: clamp(13px, 2.2cqw, 20px); letter-spacing: 0; }
+#sensor-command .sensor-inventory { margin-top: clamp(19px, 3cqw, 28px); }
+#sensor-command .sensor-inventory h3 { margin: 0 0 10px; font-size: 16px; }
+#sensor-command #sensor-list { margin: 0; padding: 0; list-style: none; }
+#sensor-command :is(.sensor-columns, .sensor-line) {
+  display: grid;
+  grid-template-columns: var(--sensor-columns);
+  align-items: center;
+  gap: 8px 16px;
+  padding-inline: 12px;
+}
+#sensor-command .sensor-columns {
+  padding-block: 8px;
+  border-radius: 6px 6px 0 0;
+  background: var(--command-inset);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+#sensor-command #sensor-list > li { border-bottom: 1px solid var(--workspace-edge); }
+#sensor-command summary { cursor: pointer; list-style: none; }
+#sensor-command summary::-webkit-details-marker { display: none; }
+#sensor-command summary:focus-visible { outline-offset: -2px; }
+#sensor-command summary:hover { background: var(--workspace-hover); }
+#sensor-command summary::after {
+  width: 7px;
+  height: 7px;
+  margin-right: 2px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  content: "";
+}
+#sensor-command details[open] > summary::after { transform: rotate(225deg); }
+#sensor-command .sensor-line { min-height: 58px; padding-block: 8px; }
+#sensor-command .sensor-line :is(strong, small) { display: block; overflow-wrap: anywhere; }
+#sensor-command .sensor-line small, #sensor-i2c { color: var(--muted); font-size: 11px; }
+#sensor-command .sensor-line small:empty { display: none; }
+#sensor-command .sensor-reading { font-size: 13px; }
+#sensor-command .sensor-reading:not(:has(small:not(:empty))) { color: var(--muted); }
+#sensor-command .badge {
+  justify-self: start;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  white-space: normal;
+}
+#sensor-command .badge::before { flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; content: ""; }
+#sensor-command .sensor-line-detail { padding: 10px 12px 14px; background: var(--command-inset); }
+#sensor-command .sensor-detail-empty { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+#sensor-command .sensor-facts:not([hidden]) + .sensor-detail-empty { display: none; }
+#sensor-command .sensor-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 8px 14px;
+  margin: 0;
+  padding: 0 0 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#sensor-command .sensor-facts dt { color: var(--muted); }
+#sensor-command .sensor-facts dd { margin: 2px 0 0; font-weight: 650; }
+#sensor-command .sensor-disclosure { border-top: 1px solid var(--workspace-edge); }
+#sensor-command .sensor-disclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 650;
+}
+#sensor-command .sensor-disclosure > summary::after { flex: none; margin-left: auto; }
+#sensor-command .sensor-disclosure > .sensor-facts { padding: 3px 12px 12px; }
+#sensor-command .sensor-tools { margin-top: 14px; }
+#sensor-command .sensor-tools > details:last-child { border-bottom: 1px solid var(--workspace-edge); }
+#sensor-permission-fields { max-width: 25rem; margin: 2px 12px 12px; }
+#sensor-command .sensor-control-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
+#wifi-master {
+  --wifi-overview: #1c3c4b;
+  --wifi-overview-edge: #52798a;
+}
+:root[data-theme="light"] #wifi-master {
+  --wifi-overview: var(--selected);
+  --wifi-overview-edge: var(--edge-strong);
+}
+#wifi-master .wifi-overview {
+  padding: clamp(12px, 2.1cqw, 21px);
+  border: 1px solid var(--wifi-overview-edge);
+  border-radius: 10px;
+  background: var(--wifi-overview);
+}
+#wifi-master .wifi-overview-heading,
+#wifi-master .wifi-overview-heading > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+#wifi-master .wifi-overview-heading { justify-content: space-between; }
+#wifi-master .wifi-overview-heading .button { min-inline-size: 11rem; }
+#wifi-master h3 { margin: 0; font-size: 15px; line-height: 1.25; }
+#wifi-master .wifi-readings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .65fr);
+  gap: 12px;
+  margin: 13px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--wifi-overview-edge);
+}
+#wifi-master .wifi-readings dt { color: var(--muted); font-size: 12px; }
+#wifi-master .wifi-readings dd {
+  margin: 2px 0 0;
+  font-size: clamp(15px, 2.2cqw, 21px);
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+#wifi-master :is(.wifi-readings .wifi-reading-note, .wifi-note) {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+#wifi-master .wifi-note { margin: 8px 0 0; }
+#wifi-master :is(.wifi-note, .wifi-reading-note):empty { margin: 0; }
+#wifi-master .wifi-settings-header { margin: 10px 0 14px; }
+#wifi-master .wifi-settings-header .wifi-form-error { margin: 8px 0 0; }
+#wifi-master .wifi-settings-header label { max-width: 20rem; }
+#wifi-master .wifi-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+#wifi-master .wifi-settings-panel {
+  min-width: 0;
+  padding: clamp(12px, 2cqw, 18px);
+  border: 1px solid var(--workspace-edge);
+  border-radius: 9px;
+  background: var(--command-inset);
+}
+#wifi-master .wifi-settings-panel h3 { margin-bottom: 11px; }
+#wifi-master .wifi-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+#wifi-master .check-field { margin-top: 5px; }
+#wifi-master .wifi-policy { margin-top: 12px; }
+#wifi-master .wifi-auto-row { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+#wifi-master .wifi-auto-row > label { flex: 0 1 17rem; }
+#comandos :is(.wifi-disclosure, .ota-intervals) > summary {
+  padding: 10px 0;
+  cursor: pointer;
+  color: var(--command-accent);
+  font-size: 13px;
+  font-weight: 650;
+}
+#wifi-master .wifi-policy .wifi-disclosure { margin-top: 9px; border-top: 1px solid var(--workspace-edge); }
+#wifi-master .wifi-policy .wifi-disclosure:not([open]) { margin-bottom: -5px; }
+#comandos .ota-intervals { margin-top: 15px; border-top: 1px solid var(--workspace-edge); }
+#comandos .ota-interval-fields { margin-top: 0; padding: 0; border: 0; }
+#comandos .ota-interval-fields > div { display: grid; gap: 6px; }
+#comandos .ota-interval-fields .button { justify-self: start; }
+:root[data-theme="light"] #wifi-master .button.secondary[data-master-action] {
+  border-color: var(--edge-strong);
+  background: var(--card);
+  color: var(--text);
+}
+#comandos #wifi-local { gap: 12px; }
+#comandos #ota-command .ota-panel {
+  padding: 0 0 18px;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--workspace-edge);
+  background: transparent;
+}
+#comandos .ota-panel-head, #comandos .ota-target-head { flex-wrap: wrap; gap: 8px; }
+#comandos .ota-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--workspace-edge);
+  border-radius: 8px;
+  background: var(--command-inset);
+}
+#comandos :is(.ota-overview, .ota-versions) dt { color: var(--muted); font-size: 12px; }
+#comandos :is(.ota-overview, .ota-versions) dd { margin: 3px 0 0; font-weight: 650; }
+#comandos :is(.ota-overview, .ota-target-head) .badge { white-space: normal; }
+#comandos .ota-targets { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+#comandos .ota-target:only-child { grid-column: 1 / -1; }
+#comandos .ota-target h3 { font-size: 14px; }
+#comandos .ota-versions { display: grid; gap: 8px; min-height: 0; }
+#comandos .ota-versions dd { color: var(--text); }
+#comandos #ota-command .ota-actions-title { margin: 16px 0 11px; }
+#comandos .developer-permission { margin: 12px 0 4px; padding: 0 12px; border: 1px solid var(--workspace-edge); border-radius: 8px; }
+#comandos .developer-permission > summary, #comandos .developer-tests > summary { padding: 10px 0; color: var(--command-accent); font-weight: 650; cursor: pointer; }
+#comandos .developer-permission > label { max-width: 22rem; padding-bottom: 12px; }
+#comandos .developer-permission small { font-weight: 400; }
+#comandos .developer-section-head { padding-block: 12px; }
+#comandos .developer-tests { margin-top: 16px; }
+#comandos .developer-tests .command-field-status { margin-top: 8px; }
+#comandos #autonomy-monitor { min-width: 0; }
+#comandos .autonomy-monitor-head { width: 100%; }
+#comandos .autonomy-timer { width: 100%; padding-block: 10px; border-block: 1px solid var(--workspace-edge); }
+#comandos #autonomy-browse { width: 100%; }
+#comandos .autonomy-result-head { gap: 12px; }
+#comandos .autonomy-result-head > div { row-gap: 8px; }
+#comandos .developer-body .developer-archives { padding-top: 18px; margin-top: 22px; }
+#comandos .command-view > .developer-archives .archive-controls {
+  margin-top: 0;
+  padding-top: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: minmax(150px, 1fr) minmax(160px, 1.3fr) minmax(145px, .9fr) auto;
+}
+#comandos .archive-controls label { min-width: 0; }
+#comandos :is(.archive-controls, .command-archive-maintenance) :is(input, select) {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 1px solid var(--workspace-edge);
+  border-radius: 7px;
+  background: var(--command-inset);
+  color: var(--text);
+}
+#comandos .command-archive-maintenance {
+  margin-top: 22px;
+  padding: 10px 13px;
+  border: 1px solid var(--workspace-edge);
+  border-radius: 8px;
+  background: var(--command-inset);
+}
+#comandos .command-archive-maintenance > summary {
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+}
+#comandos .command-archive-maintenance > label {
+  display: block;
+  max-width: 22rem;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#comandos #confirmation-command .command-fields {
+  grid-template-columns: minmax(0, 18rem) auto;
+  justify-content: start;
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+#comandos .command-view > .command-history-card {
+  border-top: 1px solid var(--workspace-edge);
+}
+#comandos .command-view .command-run-list { max-height: none; }
+@container (max-width: 710px) {
+  #comandos .command-view > .developer-archives .archive-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 630px) {
+  #comandos .command-view :is(#wifi-local, .autonomy-layout) { grid-template-columns: minmax(0, 1fr); }
+  #wifi-master .wifi-settings-grid { grid-template-columns: minmax(0, 1fr); }
+  #sensor-command .sensor-readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 5px 0; }
+  #sensor-command .sensor-readouts > div { padding-block: 9px; }
+  #sensor-command .sensor-readouts > div:nth-child(odd) { border-inline-start: 0; }
+  #sensor-command .sensor-readouts > div:nth-child(n+3) { border-top: 1px solid var(--workspace-edge); }
+  #comandos .ota-targets { grid-template-columns: minmax(0, 1fr); }
+  #comandos .ota-versions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #comandos .ota-action-layout { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #comandos .ota-authorize { grid-column: 1 / -1; grid-row: 2; padding-top: 9px; }
+  #comandos .ota-cancel-step { grid-column: 2; }
+  #comandos .ota-authorize-actions, #comandos .sync-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 440px) {
+  #comandos .command-view > .developer-archives .archive-controls,
+  #comandos #confirmation-command .command-fields { grid-template-columns: minmax(0, 1fr); }
+  #comandos .command-archive-maintenance .wifi-step-actions { display: grid; }
+  #wifi-master .wifi-readings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #wifi-master .wifi-readings > :first-child { grid-column: 1 / -1; }
+  #wifi-master .wifi-field-grid { grid-template-columns: minmax(0, 1fr); }
+  #sensor-command .sensor-columns { display: none; }
+  #sensor-command .sensor-line { grid-template-columns: minmax(0, 1fr) auto .65rem; gap: 2px 8px; }
+  #sensor-command .sensor-line .sensor-reading { grid-column: 1; grid-row: 2; }
+  #sensor-command .sensor-line .sensor-reading:not(:has(small:not(:empty))) { display: none; }
+  #sensor-command .sensor-line .badge { grid-column: 2; grid-row: 1; }
+  #sensor-command .sensor-line::after { grid-column: 3; grid-row: 1; }
+  #comandos .ota-overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #comandos .ota-overview > :first-child { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  #comandos > .page-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 13px;
+  }
+  #comandos #master-command-status {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+  #comandos .command-workspace { grid-template-columns: minmax(0, 1fr); }
+  #comandos .command-sidebar { display: none; }
+  #comandos #command-menu-toggle {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 1px solid var(--workspace-edge);
+    border-radius: 11px;
+    background: var(--workspace-nav);
+    color: var(--command-accent);
+  }
+  #comandos #command-menu-toggle:hover { background: var(--workspace-hover); }
+  #comandos .command-menu-icon {
+    position: relative;
+    width: 18px;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+  }
+  #comandos .command-menu-icon::before,
+  #comandos .command-menu-icon::after {
+    position: absolute;
+    inset-inline-start: 0;
+    width: 100%;
+    height: inherit;
+    border-radius: inherit;
+    background: currentColor;
+    content: "";
+  }
+  #comandos .command-menu-icon::before { inset-block-start: -5px; }
+  #comandos .command-menu-icon::after { inset-block-start: 5px; width: 12px; }
+  #comandos [data-command-link] { min-height: 42px; }
+  #comandos .command-view { min-height: 280px; }
+  #comandos :is(.archive-controls, .command-archive-maintenance) :is(input, select) { font-size: 16px; }
+  #wifi-master :is(input:not([type="checkbox"]), select) { font-size: 16px; }
+}
+
+html:has(#command-drawer[open]) { overflow: hidden; }
+#command-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(19rem, calc(100% - 36px));
+  height: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-inline-end: 1px solid var(--workspace-edge);
+  border-radius: 0 12px 12px 0;
+  background: var(--workspace-nav);
+  color: var(--text);
+  overflow: hidden;
+  transform: translateX(-100%);
+  transition: transform .22s ease, display .22s allow-discrete, overlay .22s allow-discrete;
+}
+#command-drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); transform: translateX(0); }
+#command-drawer::backdrop {
+  background: #071522a8;
+  opacity: 0;
+  transition: opacity .22s ease, display .22s allow-discrete, overlay .22s allow-discrete;
+}
+#command-drawer[open]::backdrop { opacity: 1; }
+@starting-style {
+  #command-drawer[open] { transform: translateX(-100%); }
+  #command-drawer[open]::backdrop { opacity: 0; }
+}
+#command-drawer .command-drawer-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: max(12px, env(safe-area-inset-top)) 12px 12px max(12px, env(safe-area-inset-left));
+  border-bottom: 1px solid var(--workspace-edge);
+}
+#command-drawer .command-drawer-heading h2 { margin: 0; font-size: 16px; }
+#comandos #command-drawer #command-nav {
+  max-block-size: none;
+  border: 0;
+  border-radius: 0;
+  padding-inline-start: max(10px, env(safe-area-inset-left));
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+}
+@media (prefers-reduced-motion: reduce) {
+  #command-drawer::backdrop { transition: none; }
+}
+
+#comandos :is(.task-list-toolbar, .task-list-pages) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+#comandos .task-list-toolbar { margin-bottom: 12px; }
+#comandos .task-list-pages { justify-content: flex-end; margin-top: 14px; }
+#comandos .task-list { margin: 0; padding: 0; list-style: none; }
+#comandos :is(.task-list-head, .task-list > li) {
+  display: grid;
+  grid-template-columns: minmax(11rem, 1.5fr) minmax(6rem, .7fr) minmax(3.5rem, .4fr) minmax(8rem, .85fr);
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 12px;
+}
+#comandos .task-list-head {
+  background: var(--command-inset);
+  border-radius: 6px 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+#comandos .task-list > li { border-bottom: 1px solid var(--workspace-edge); font-size: 13px; }
+#comandos .task-list > li :is(strong, small) { display: block; overflow-wrap: anywhere; }
+#comandos .task-list small { color: var(--muted); font-size: 11px; }
+#comandos .task-row-state { color: var(--muted); }
+#comandos .task-row-metric { font-variant-numeric: tabular-nums; }
+#comandos .task-row-metric small { position: absolute; clip-path: inset(50%); }
+#comandos .task-list > li > :nth-child(n+3),
+#comandos .task-list-head > :nth-child(n+3) { text-align: end; }
+#comandos #wifi-local { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#comandos #wifi-local .wifi-client-settings label { min-width: 0; }
+#comandos #simulator-card .simulator-control { margin-top: 15px; }
+#comandos #simulator-card .simulator-sources { flex: 1 1 23rem; }
+#comandos .developer-tests > .command-fields { margin-top: 10px; }
+#comandos #autonomy-form .autonomy-section:first-child { border-top: 0; padding-top: 0; }
+#comandos .command-view[data-command-view="atividade"] .command-overview { min-width: 0; }
+@container (min-width: 830px) {
+  #comandos .command-view[data-command-view="atividade"] {
+    display: grid;
+    align-content: start;
+    align-items: stretch;
+    grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
+  }
+  #comandos .command-view[data-command-view="atividade"] > .command-view-heading { grid-column: 1 / -1; }
+  #comandos .command-view[data-command-view="atividade"] > .command-history-card {
+    border-top: 0;
+    border-left: 1px solid var(--workspace-edge);
+  }
+}
+@container (max-width: 630px) {
+  #comandos #wifi-local { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 560px) {
+  #comandos .task-list-head { display: none; }
+  #comandos .task-list > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 5px 10px;
+    padding: 10px 0;
+  }
+  #comandos .task-row-state { justify-self: end; }
+  #comandos .task-row-metric small { position: static; clip-path: none; }
+  #comandos .task-list > li > :nth-child(3) { text-align: start; }
+}
+
+/* Instrumentos da Equipe e comandos de tração. */
+#telemetria, #controle {
+  --dashboard-gap: clamp(12px, 1.8vw, 22px);
+  --dashboard-padding: clamp(15px, 2vw, 24px);
+}
+.telemetry-overview, .control-workspace {
+  display: grid;
+  gap: var(--dashboard-gap);
+}
+.telemetry-overview { grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); }
+.telemetry-overview > .speed-card {
+  grid-area: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--dashboard-padding);
+}
+.speed-card-title, #controle .control-workspace h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.3;
+  font-weight: 720;
+}
+.telemetry-overview .speed-card-body { gap: 4px; padding-top: 8px; }
+.telemetry-overview .speed-instrument { width: min(100%, 355px); }
+.speed-driving { min-width: 0; }
+.telemetry-overview .speed-context { margin-top: 13px; }
+#telemetria .telemetry-energy {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 0;
+  min-width: 0;
+  padding: var(--dashboard-padding);
+}
+#telemetria .telemetry-energy > .metric-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  grid-column: auto;
+  min-height: 68px;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+#telemetria .telemetry-energy > .metric-card:first-child { padding-block-start: 0; border-top: 0; }
+.telemetry-energy > .metric-card > :is(.progress, .power-rail, .current-meter) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+#telemetria .telemetry-energy .metric-value { margin: 0; }
+#telemetria .telemetry-energy .metric-value strong {
+  font-size: clamp(20px, 2.3vw, 29px);
+  font-variant-numeric: tabular-nums;
+}
+.telemetry-energy .meter-peak-label {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+#telemetria .chart-card .card-top h3 { font-size: 16px; }
+#telemetria .chart-card .card-top { min-width: 0; }
+#telemetria .range-picker { flex: none; }
+@media (min-width: 1020px) {
+  .telemetry-overview .speed-card-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(170px, .85fr);
+    align-content: center;
+    align-items: center;
+    gap: clamp(12px, 2vw, 28px);
+  }
+  .telemetry-overview .speed-instrument { width: 100%; }
+  .telemetry-overview .speed-readout strong { font-size: clamp(54px, 5.3vw, 78px); }
+  .telemetry-overview .pedal-meters {
+    grid-template-columns: minmax(0, 1fr);
+    border: 0;
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .speed-driving { padding-inline-start: 15px; border-inline-start: 1px solid var(--line); }
+}
+
+.control-workspace {
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  align-items: start;
+}
+#controle .control-workspace > .card {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--dashboard-padding);
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+#controle .control-workspace > .control-traction, #controle .control-workspace > .critical-telemetry {
+  align-self: stretch;
+}
+.control-traction { display: grid; align-content: start; gap: 11px; }
+#controle #remote-state.message-state {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.control-traction #remote-relay-cut {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--state-edge);
+  background: var(--state-bg);
+  color: var(--state-text);
+  font-size: 12px;
+}
+.control-stop { display: grid; gap: 5px; }
+#controle .control-stop .critical-stop { width: 100%; min-width: 0; min-height: 52px; }
+.control-stop p, .control-arm p { margin: 0; color: var(--muted); font-size: 12px; }
+.control-arm {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.control-arm .button { min-height: 44px; border-color: var(--accent); }
+#controle .critical-telemetry-head { gap: 4px 10px; }
+#controle .critical-readings { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; margin: 8px 0 0; }
+#controle .critical-readings > div {
+  padding: 9px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+#controle .critical-readings > .critical-speed {
+  grid-column: 1 / -1;
+  grid-row: auto;
+  padding: 5px 8px 10px;
+}
+#controle .critical-readings > :nth-last-child(-n+3) { border-bottom: 0; }
+#controle .critical-readings :is(dt, small) { color: var(--muted); }
+#controle .critical-readings dd { margin-top: 3px; color: var(--text); font-size: clamp(13px, 1.8vw, 17px); }
+#controle .critical-readings .critical-speed dd { font-size: clamp(34px, 4.6vw, 52px); font-variant-numeric: tabular-nums; }
+#controle .critical-readings .critical-speed small { margin-left: 3px; font-size: 13px; font-weight: 500; }
+#controle #actuation-status { justify-self: start; white-space: normal; }
+.control-workspace .remote-readings > div {
+  min-height: 58px;
+  background: var(--inner);
+  border-color: var(--line);
+}
+.control-workspace .remote-stop-reading.is-stopped {
+  color: var(--red);
+  background: var(--error-bg, #482a34);
+}
+.control-workspace .remote-fields { gap: 12px; }
+.control-workspace #remote-speed-help { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.control-workspace .remote-fields > div .button { width: 100%; }
+@media (max-width: 760px) {
+  .telemetry-overview, .control-workspace { grid-template-columns: minmax(0, 1fr); }
+  .control-workspace .remote-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 430px) {
+  .control-workspace .remote-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Navegação e hierarquia compartilhadas pelo painel da Equipe. */
+:root {
+  --panel-top: #102633;
+  --panel-edge: #355365;
+  --panel-well: #142b3a;
+  --panel-hover: #1b3646;
+  --panel-selected: #204352;
+  --panel-gap: clamp(12px, 1.6vw, 20px);
+}
+:root[data-theme="light"] {
+  --panel-top: #f6fbfd;
+  --panel-edge: #b2cad7;
+  --panel-well: #eef5f8;
+  --panel-hover: #e1eef5;
+  --panel-selected: #d4eaf2;
+}
+:root[data-theme] body {
+  background: linear-gradient(165deg, var(--panel-top), var(--bg) 32rem);
+}
+:root body::before, :root body::after { opacity: 0; }
+:root[data-theme] .topbar {
+  background: var(--panel-top);
+  border-block-color: var(--panel-edge);
+  box-shadow: none;
+}
+.topbar-inner, .container { width: min(1240px, calc(100% - clamp(28px, 5vw, 72px))); }
+.topbar-inner { justify-content: space-between; min-height: 68px; }
+.topbar-inner .brand { min-width: 0; }
+.topbar-inner .brand small { letter-spacing: 0; }
+.topbar-inner .header-status { gap: 8px; }
+.topbar-inner .tabs { align-items: center; }
+.topbar .panel-tab-list { gap: 4px; align-items: center; }
+.topbar .tab {
+  min-height: 42px;
+  padding: 8px clamp(9px, 1vw, 15px);
+  border-radius: 8px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+.topbar .tab:hover { color: var(--text); background: var(--panel-hover); }
+.topbar .tab[data-tab].active {
+  color: var(--text);
+  background: var(--panel-selected);
+}
+.topbar .tab.active::after { inset-inline: 24%; bottom: 4px; height: 2px; box-shadow: none; }
+
+.container { padding-top: clamp(18px, 2.5vw, 32px); }
+#telemetria > .page-heading, #comandos > .page-heading, #controle > .page-heading,
+.device-page > .page-heading {
+  margin-bottom: var(--panel-gap);
+  min-height: 44px;
+}
+#controle > :is(.page-heading, .notice), .device-page > .device-heading,
+.device-page .device-dashboard, #sobre { width: 100%; }
+.page-heading h1 { font-size: clamp(26px, 3vw, 36px); font-weight: 740; line-height: 1.13; }
+.page-heading .command-heading-controls { gap: 8px; }
+.telemetry-refresh {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--panel-edge);
+}
+.telemetry-refresh label { color: var(--muted); }
+.telemetry-refresh select { min-height: 36px; }
+
+.panel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: transparent;
+}
+.panel-link:hover, .panel-link:focus-visible { text-decoration-color: currentColor; }
+.panel-link::after, .device-tabs-toggle::after {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+
+#telemetria .telemetry-overview, #controle .control-workspace, .chart-grid, .detail-grid,
+#comandos .command-workspace { gap: var(--panel-gap); }
+#controle .control-workspace { width: 100%; }
+:root[data-theme] :is(.chart-card, .detail-card, .connection-count, .telemetry-energy) {
+  background: var(--card);
+  box-shadow: none;
+}
+#telemetria .telemetry-overview > .speed-card { border-radius: 18px; }
+.speed-card-title, #controle .control-workspace h2 { font-size: clamp(16px, 1.4vw, 19px); }
+.section-heading h2 { font-size: clamp(17px, 1.6vw, 21px); }
+.section-heading { border-color: var(--panel-edge); }
+.range-picker { padding: 3px; border-radius: 9px; background: var(--panel-well); }
+.range-picker .range { min-height: 35px; white-space: nowrap; }
+:root[data-theme] .range-picker .range.active { background: var(--panel-selected); }
+
+#comandos #command-nav { padding: 10px 8px; background: var(--panel-well); }
+#comandos .command-view {
+  min-height: 0;
+  background: var(--card);
+  border-color: var(--panel-edge);
+}
+#comandos .command-view-heading {
+  padding: var(--workspace-pad);
+  border-color: var(--panel-edge);
+}
+#comandos .command-view-heading h2 { font-size: clamp(22px, 2.5vw, 30px); }
+#comandos :is(#master-query-result, .wifi-overview, .ota-overview, .autonomy-monitor) { border-radius: 12px; }
+#comandos #master-query-result { min-block-size: 54px; }
+#comandos #command-drawer #command-nav { background: transparent; }
+#comandos .command-view :is(.wifi-policy, .ota-intervals, .developer-permission) { margin-block-start: var(--panel-gap); }
+#comandos #ota-command .ota-authorize .button {
+  background: var(--panel-well);
+  border-color: var(--panel-edge);
+  color: var(--text);
+}
+#comandos #ota-command .ota-authorize .button:hover:not(:disabled) {
+  background: var(--panel-hover);
+  border-color: var(--accent);
+}
+.control-settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 12px;
+}
+#controle .control-workspace > .control-traction { border-color: var(--panel-edge); }
+.control-workspace .remote-readings > div { background: var(--panel-well); }
+#controle .remote-fields > div:nth-child(n+3) { display: flex; flex-direction: column; }
+#controle .remote-fields > div:nth-child(n+3) .button { margin-block-start: auto; width: 100%; }
+.device-page .device-metrics dd, .wifi-readings dd, .ota-overview dd { font-variant-numeric: tabular-nums; }
+
+@media (min-width: 761px) {
+  .topbar .device-tab-list { gap: 3px; margin-inline-start: 6px; padding-inline-start: 9px; border-inline-start: 1px solid var(--panel-edge); }
+}
+@media (max-width: 1100px) {
+  .topbar .tabs { border-top-color: var(--panel-edge); padding-block: 5px; margin-bottom: 0; }
+}
+@media (max-width: 760px) {
+  .topbar-inner .tabs { width: 100%; margin-inline: 0; }
+  .topbar .panel-tab-list { gap: 3px; }
+  .topbar .panel-tab-list > .tab, .topbar .device-tabs-toggle { min-height: 44px; padding: 6px 2px; }
+  :root .topbar .device-tabs-toggle {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    border-radius: 8px;
+    background: var(--panel-hover);
+    color: var(--text);
+  }
+  :root .topbar .device-tabs-toggle:is(.is-active, [aria-expanded="true"]) { background: var(--panel-selected); }
+  :root .topbar .device-tabs-toggle.is-active { box-shadow: inset 0 -2px var(--accent); }
+  .device-tabs-toggle::after { transform: translateY(-2px) rotate(135deg); }
+  .device-tabs-toggle[aria-expanded="true"]::after { transform: translateY(1px) rotate(-45deg); }
+  :root .topbar .device-tab-list { background: var(--panel-top); border-color: var(--panel-edge); }
+  .topbar .device-tab-list .tab.active::after { inset: 10px auto 10px 3px; width: 2px; height: auto; }
+  #comandos #command-menu-toggle {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 9px;
+    width: auto;
+    padding-inline: 12px;
+    font-size: 13px;
+    font-weight: 650;
+  }
+  #comandos [data-command-link] { min-height: 44px; }
+  #comandos .ota-action-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  #comandos .ota-authorize, #comandos .ota-cancel-step { grid-area: auto; }
+  .telemetry-refresh select { min-height: 40px; font-size: 16px; }
+  .range-picker .range, .panel-link { min-height: 42px; }
+  #controle #remote-control input[type="number"] { font-size: 16px; }
+}
+
+/* Preferências de leitura e gravação de ensaios */
+:root[data-font-scale="90"] { --panel-font-scale: .9; }
+:root[data-font-scale="110"] { --panel-font-scale: 1.1; }
+:root[data-font-scale="120"] { --panel-font-scale: 1.2; }
+#display-toggle { font-size: 16px; font-weight: 750; }
+#display-dialog { width: min(26rem, calc(100% - 28px)); max-height: calc(100dvh - 28px); }
+.display-fields { display: grid; gap: 6px; margin-block-start: 16px; }
+.display-fields label { font-weight: 650; }
+.display-fields select {
+  min-width: 0;
+  min-height: 44px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-well);
+  color: var(--text);
+  font-size: 16px;
+}
+.display-fields p { margin: 0 0 8px; }
+#display-dialog .button { min-height: 44px; }
+#display-dialog #theme-toggle { justify-self: start; margin-block-start: 8px; }
+#display-dialog #theme-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+#gear-reverse {
+  gap: 6px;
+  padding: 3px 8px 3px 5px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+#gear-reverse::before {
+  content: "↶" / "";
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 14px;
+  line-height: 1;
+}
+
+#comandos .autonomy-setup { gap: 20px; }
+#comandos .autonomy-section { gap: 8px; }
+#comandos .autonomy-section legend { font-size: 15px; }
+#comandos .autonomy-session-fields { margin-block-start: 8px; }
+#comandos .autonomy-section :is(input:not([type="radio"]), select) { min-height: 44px; height: auto; }
+#comandos .autonomy-choices span { display: grid; align-content: center; min-height: 44px; }
+#comandos .autonomy-choices input:checked + span { background: var(--panel-selected); }
+#comandos #autonomy-monitor {
+  gap: 14px;
+  padding: clamp(14px, 2vw, 20px);
+  border: 1px solid var(--panel-edge);
+  background: var(--panel-well);
+}
+#comandos .autonomy-monitor-head { align-items: flex-start; gap: 6px 10px; }
+#comandos .autonomy-monitor-head h3 { font-size: 16px; }
+#comandos .autonomy-monitor .badge { max-width: 100%; text-align: start; }
+.autonomy-instrument {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 8px;
+  padding: 13px 14px;
+  border-radius: 8px;
+  background: var(--card);
+}
+#comandos .autonomy-instrument .autonomy-timer { border: 0; padding: 0; }
+#autonomy-current-file:empty { display: none; }
+.is-recording .autonomy-instrument { box-shadow: inset 3px 0 var(--green); }
+.autonomy-files { width: 100%; padding-block-start: 12px; border-block-start: 1px solid var(--panel-edge); }
+#comandos .autonomy-files #autonomy-browse {
+  width: auto;
+  padding-inline: 0;
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+}
+#comandos .autonomy-files #autonomy-browse:hover { text-decoration: underline; }
+
+#controle .critical-readings {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin-block-start: 12px;
+}
+#controle .critical-readings > div { grid-column: span 2; }
+#controle .critical-readings > :is(.critical-speed, .critical-soc) {
+  display: grid;
+  align-content: center;
+  padding: 10px clamp(8px, 1.4vw, 16px);
+  border-color: var(--panel-edge);
+  background: var(--panel-well);
+}
+#controle .critical-readings > .critical-speed { grid-column: span 4; border-radius: 9px 0 0 9px; }
+#controle .critical-readings > .critical-soc { border-radius: 0 9px 9px 0; border-inline-start: 1px solid var(--panel-edge); }
+#controle .critical-soc dd { font-size: clamp(16px, 2.2vw, 24px); font-variant-numeric: tabular-nums; }
+#controle .critical-readings > .critical-pedal { grid-column: span 3; }
+#controle .critical-readings dd { overflow-wrap: anywhere; }
+#controle .control-arm { padding: 10px; border: 1px solid var(--panel-edge); border-radius: 9px; background: var(--panel-well); }
+#controle .remote-readings > .remote-effective-limit { border-color: var(--accent); background: var(--panel-selected); }
+#controle .remote-effective-limit dd { color: var(--accent); }
+
+#wifi-local .wifi-clients-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: clamp(14px, 2vw, 20px);
+  border-color: var(--panel-edge);
+  border-radius: 12px;
+  background: var(--panel-well);
+  box-shadow: none;
+}
+#wifi-local .wifi-clients-head { align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+#wifi-local .wifi-clients-head h3 { margin: 0; font-size: 17px; line-height: 1.25; }
+#wifi-local .wifi-clients-summary { color: var(--muted); font-weight: 500; white-space: normal; }
+#wifi-local .wifi-clients-refresh { min-height: 44px; }
+#wifi-local .wifi-client-row { border-color: var(--panel-edge); background: var(--card); }
+#wifi-local .wifi-client-feedback, #wifi-local .wifi-client-checked { margin: 0; }
+#wifi-local .wifi-client-checked { color: var(--amber); }
+.wifi-client-limit {
+  margin-block-start: auto;
+  border-block-start: 1px solid var(--panel-edge);
+}
+.wifi-client-limit summary {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 9px;
+  min-height: 44px;
+  padding-block: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+}
+.wifi-client-limit summary::-webkit-details-marker { display: none; }
+.wifi-client-limit summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-inline-end: 3px;
+  border-block-start: 1.5px solid var(--accent);
+  border-inline-end: 1.5px solid var(--accent);
+  transform: rotate(45deg);
+}
+.wifi-client-limit[open] summary::before { transform: rotate(135deg); }
+.wifi-client-limit-value { color: var(--muted); font-variant-numeric: tabular-nums; }
+#wifi-local .wifi-client-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin: 0;
+  padding: 8px 0 0;
+  border: 0;
+  background: transparent;
+}
+#wifi-local .wifi-client-settings input { width: 100%; min-width: 0; min-height: 44px; font-size: 16px; }
+#wifi-local .wifi-client-settings .button { min-height: 44px; }
+#wifi-local .wifi-client-settings p { grid-column: 1 / -1; margin: 0; }
+@container (max-width: 690px) {
+  #comandos #wifi-local { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 380px) {
+  #wifi-local .wifi-client-row strong { grid-column: 1 / -1; }
+  #wifi-local .wifi-client-row .button { grid-row: 2; }
+}
+@media (max-width: 760px) {
+  .topbar-inner .tabs { grid-template-columns: minmax(0, 3fr) minmax(84px, 1fr); }
+  #comandos #autonomy-command :is(input:not([type="radio"]), select) { font-size: 16px; }
+}
+@media (max-width: 350px) {
+  #controle .control-arm { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 370px) {
+  .topbar-inner .brand > span:last-child { min-width: 0; }
+  .topbar-inner .brand small { white-space: normal; overflow-wrap: anywhere; }
+  .topbar-inner .header-status .system-health { max-width: 36vw; }
+}

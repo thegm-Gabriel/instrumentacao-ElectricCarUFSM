@@ -1,8 +1,8 @@
 // Implementa distância, velocidade, coerência das rodas e persistência.
 #include "servicos/veiculo/odometro.h"
 #include "servicos/manutencao/ajustes.h"
+#include "nucleo/configuracao/odometro.h"
 #include "nucleo/configuracao/tarefas.h"
-#include "nucleo/configuracao/veiculo.h"
 
 #include <algorithm>
 #include <cmath>

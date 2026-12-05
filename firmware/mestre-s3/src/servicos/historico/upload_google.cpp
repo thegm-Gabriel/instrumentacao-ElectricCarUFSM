@@ -32,10 +32,10 @@ esp_err_t preparar_exportacao_google(const char* caminho) {
 
     // Mantém o cabeçalho e a primeira leitura de cada segundo da sessão.
     char linha[configuracao::TAMANHO_LINHA_CSV_BYTES];
-    constexpr char coluna_tempo[] = "tempo_sessao_ms,";
+    const bool tem_cabecalho = std::fgets(linha, sizeof(linha), origem) != nullptr;
+    const bool segundos = tem_cabecalho && std::strncmp(linha, "tempo_s,", 8) == 0;
     esp_err_t erro = ESP_OK;
-    if (std::fgets(linha, sizeof(linha), origem) == nullptr ||
-        std::strncmp(linha, coluna_tempo, sizeof(coluna_tempo) - 1) != 0 ||
+    if (!tem_cabecalho || (!segundos && std::strncmp(linha, "tempo_sessao_ms,", 16) != 0) ||
         std::strchr(linha, '\n') == nullptr) {
         erro = ESP_ERR_INVALID_RESPONSE;
     } else if (std::fputs(linha, destino) < 0) {
@@ -46,7 +46,15 @@ esp_err_t preparar_exportacao_google(const char* caminho) {
     while (erro == ESP_OK && std::fgets(linha, sizeof(linha), origem) != nullptr) {
         char* fim_tempo = nullptr;
         errno = 0;
-        const unsigned long long tempo_ms = std::strtoull(linha, &fim_tempo, 10);
+        unsigned long long tempo_ms = std::strtoull(linha, &fim_tempo, 10);
+        if (segundos && *fim_tempo == '.' && std::strspn(fim_tempo + 1, "0123456789") == 3 &&
+            tempo_ms <= UINT32_MAX / 1000U) {
+            const auto milissegundos = std::strtoul(fim_tempo + 1, &fim_tempo, 10);
+            tempo_ms = tempo_ms * 1000 + milissegundos;
+        } else if (segundos) {
+            erro = ESP_ERR_INVALID_RESPONSE;
+            break;
+        }
         if (linha[0] < '0' || linha[0] > '9' || *fim_tempo != ',' ||
             errno == ERANGE || tempo_ms > UINT32_MAX || std::strchr(fim_tempo, '\n') == nullptr) {
             erro = ESP_ERR_INVALID_RESPONSE;
@@ -384,10 +392,12 @@ esp_err_t enviar_arquivo(const char* caminho, const char* nome, uint32_t indice,
 esp_err_t upload_google_enviar(const char* caminho, const char* nome,
                               uint32_t indice, uint32_t quantidade,
                               uint32_t* tamanho_enviado,
+                              bool& csv_invalido,
                               const ObservadorUploadGoogle& observador) {
     servico_supervisao_informar_atividade(ModuloSupervisionado::UploadGoogle,
         "upload_csv", "preparacao CSV Google", 180000);
     esp_err_t ultimo_erro = preparar_exportacao_google(caminho);
+    csv_invalido = ultimo_erro == ESP_ERR_INVALID_RESPONSE || ultimo_erro == ESP_ERR_INVALID_SIZE;
     if (ultimo_erro != ESP_OK) {
         ESP_LOGE(ETIQUETA, "Falha ao preparar %s para o Google: %s",
                  nome, esp_err_to_name(ultimo_erro));

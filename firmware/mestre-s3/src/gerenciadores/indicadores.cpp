@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "nucleo/configuracao/interface.h"
 #include "nucleo/configuracao/placa.h"
 
 namespace {
@@ -117,8 +118,17 @@ esp_err_t configurar_pwm_buzzer(uint32_t frequencia_hz) {
     temporizador.duty_resolution = configuracao::RESOLUCAO_PWM_BUZZER;
     temporizador.timer_num = configuracao::TEMPORIZADOR_PWM_BUZZER;
     temporizador.freq_hz = frequencia_hz;
-    temporizador.clk_cfg = LEDC_AUTO_CLK;
+    temporizador.clk_cfg = LEDC_USE_XTAL_CLK;
     return ledc_timer_config(&temporizador);
+}
+
+// Chamado com mutex_indicadores adquirido. O serviço de fade é dispensável.
+esp_err_t atualizar_duty_buzzer(uint32_t duty) {
+    const esp_err_t erro = ledc_set_duty(configuracao::MODO_PWM_BUZZER,
+                                       configuracao::CANAL_PWM_BUZZER, duty);
+    return erro == ESP_OK
+        ? ledc_update_duty(configuracao::MODO_PWM_BUZZER, configuracao::CANAL_PWM_BUZZER)
+        : erro;
 }
 }  // namespace
 
@@ -232,18 +242,17 @@ esp_err_t gerenciador_indicadores_tocar_tom(uint16_t frequencia_hz,
     const uint32_t duty =
         (DUTY_ONDA_QUADRADA * static_cast<uint32_t>(intensidade_percentual)) / 100U;
     if (erro == ESP_OK) {
-        erro = ledc_set_duty(configuracao::MODO_PWM_BUZZER,
-                             configuracao::CANAL_PWM_BUZZER, duty);
-    }
-    if (erro == ESP_OK) {
-        erro = ledc_update_duty(configuracao::MODO_PWM_BUZZER,
-                                configuracao::CANAL_PWM_BUZZER);
+        erro = atualizar_duty_buzzer(duty);
     }
     if (erro == ESP_OK) {
         estatisticas.buzzer_ativo = true;
         estatisticas.frequencia_buzzer_hz = frequencia_hz;
         estatisticas.tons_reproduzidos++;
         estatisticas.ultimo_erro = ESP_OK;
+        ESP_LOGD(ETIQUETA, "Buzzer PWM: frequência programada=%lu Hz, duty=%lu/1024",
+                 static_cast<unsigned long>(ledc_get_freq(
+                     configuracao::MODO_PWM_BUZZER, configuracao::TEMPORIZADOR_PWM_BUZZER)),
+                 static_cast<unsigned long>(duty));
     } else {
         registrar_erro(erro);
     }
@@ -256,12 +265,7 @@ esp_err_t gerenciador_indicadores_silenciar() {
         return ESP_ERR_INVALID_STATE;
     }
     xSemaphoreTake(mutex_indicadores, portMAX_DELAY);
-    esp_err_t erro = ledc_set_duty(configuracao::MODO_PWM_BUZZER,
-                                   configuracao::CANAL_PWM_BUZZER, 0);
-    if (erro == ESP_OK) {
-        erro = ledc_update_duty(configuracao::MODO_PWM_BUZZER,
-                                configuracao::CANAL_PWM_BUZZER);
-    }
+    const esp_err_t erro = atualizar_duty_buzzer(0);
     if (erro == ESP_OK) {
         estatisticas.buzzer_ativo = false;
         estatisticas.frequencia_buzzer_hz = 0;

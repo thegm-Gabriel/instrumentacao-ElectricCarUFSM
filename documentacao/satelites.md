@@ -21,7 +21,7 @@ de cada projeto.
 ## Fluxo comum
 
 1. O mestre publica um quadro binário de telemetria a cada 250 ms em operação
-   normal. O enlace UART é 3,3 V, 8N1, 1.000.000 baud, com TX, RX e GND ligados
+   normal. O enlace UART é 3,3 V, 8N1, 500.000 baud, com TX, RX e GND ligados
    nos dois sentidos. A [pinagem](pinagem.md) traz os GPIOs.
 2. `servicos/receptor_uart.c` recebe o fluxo e separa telemetria, comandos e OTA.
    Só publica um retrato novo depois de conferir início, versão, tipo, tamanho,
@@ -29,7 +29,9 @@ de cada projeto.
    recebe ACK, mas não substitui a amostra, renova sua idade ou aumenta o
    contador de amostras válidas. Registra CRC, cabeçalho, conteúdo, duplicatas,
    perdas e reinícios do mestre. Um contador de tempo do mestre retrocedendo
-   provoca resincronização da sequência.
+   provoca resincronização da sequência. Se a UART ficar em silêncio no meio de
+   um quadro por 100 ms, o receptor descarta o quadro parcial e volta a procurar
+   um cabeçalho.
 3. Cada pacote aceito produz um ACK de 20 bytes com sequência, tempo do mestre,
    identidade e versão do satélite. O mestre usa esse retorno para
    acompanhar a saúde dos enlaces. Quadros de comandos e OTA também têm respostas
@@ -38,25 +40,38 @@ de cada projeto.
    Consulte `valido` e `idade_ms` para distinguir ausência inicial de dados e
    uma amostra antiga; a interface sinaliza desatualização.
 
-Ao iniciar, ambos deixam uma imagem OTA nova em observação por 2 min após UART,
-Wi-Fi e HTTP funcionarem. Se reiniciar antes da confirmação, o bootloader
+A UART inicia antes do Wi-Fi e permite consultar e atualizar o satélite quando
+o painel está indisponível. Com o ponto de acesso iniciado, o servidor HTTP
+tenta subir novamente a cada 5 s se falhar na partida. Durante a observação
+pós-OTA, a terceira falha do HTTP solicita rollback.
+
+Ao iniciar, ambos validam uma imagem OTA nova por 15 s após UART, Wi-Fi e HTTP
+funcionarem. Se reiniciar antes da confirmação, o bootloader
 retorna à imagem anterior. Três reinícios por panic ou watchdog na janela de
-5 min após a partida também solicitam rollback. A contagem usa memória RTC e
-é perdida após corte total de energia. A equipe inicializa diagnóstico local
-como recurso complementar.
+5 min após a partida também solicitam rollback. O satélite anuncia a observação
+ao Mestre e bloqueia uma nova gravação durante toda essa janela. A contagem usa
+memória RTC e é perdida após corte total de energia. A equipe inicializa
+diagnóstico local como recurso complementar.
 
 ## ESP32-C3 da Equipe
 
-`include/nucleo/configuracao.h` define o AP `NEXUS-Equipe`, canal 11,
-até cinco clientes e a UART1 em GPIO 5 (RX) e 6 (TX). A rede padrão do ESP-IDF
-usa `192.168.4.1` e DHCP. O firmware anuncia o portal HTTP pela opção DHCP 114,
-quando suportada. Ele não oferece servidor DNS local; acesso confiável:
+`include/nucleo/configuracao.h` define o AP `NEXUS-Equipe`, canal padrão 6,
+até cinco clientes e a UART1 em GPIO 20 (RX) e 21 (TX). A rede padrão do ESP-IDF
+usa `192.168.4.1` e ativa o DHCP junto com o ponto de acesso. Assim como nos
+Visitantes, o DNS do portal entra em serviço depois de o painel HTTP ficar
+pronto. As sondas HTTP dos celulares apontam para a página inicial. Se o
+celular pedir para confirmar uma rede sem internet, mantenha a conexão e abra
 `http://192.168.4.1/`.
+Um canal definido manualmente no perfil do rádio tem prioridade.
+O painel usa gzip quando o navegador aceita e carrega o logotipo separadamente.
 
-O ponto de acesso usa a mesma senha Wi-Fi configurada no firmware de Visitantes.
-Clientes conectados ao AP da Equipe podem enviar comandos HTTP; não há chave
-administrativa adicional. A permissão validada no mestre continua necessária
-para alterar a rede principal e a política Wi-Fi.
+A API aceita o endereço local do painel e rejeita ações de páginas de outra
+origem. Clientes conectados diretamente ao AP ainda podem usar as funções que
+dispensam a permissão do Mestre, como limitar sessões e desconectar clientes.
+A rede da Equipe deve usar uma senha exclusiva, definida em `WIFI_SENHA` na
+compilação. A senha padrão está no código e coincide com a de Visitantes.
+As permissões exigidas pelo Mestre continuam a proteger a troca da rede
+principal e da política Wi-Fi.
 
 `web/index.html`, `web/style.css`, `web/layout.css` e `web/app.js` são as fontes
 do painel NEXUS. `web/gerar_painel.py` gera `src/servicos/painel_web.c`,
@@ -79,17 +94,17 @@ Mestre também mostra as causas de degradação e a idade do diagnóstico.
 No celular, **Dispositivos** reúne Mestre, Equipe, Visitantes e Sobre.
 Os contadores das duas redes ficam em **Comunicação e sessão**, na telemetria.
 Em **Comandos**, os atalhos levam aos grupos **Diagnóstico**, **Rede**,
-**Operação** e **Atividade**. Em **Sensores**, é possível consultar leituras e
-pausar ou retomar a aquisição, por sensor ou em conjunto. Com a atuação física
-habilitada, essa seção fica disponível para consulta. Os ajustes de Wi-Fi e do
-terminal protegidos exigem a senha de permissão. Os controles novos dependem de
-firmwares compatíveis no mestre e na Equipe.
+**Operação**, **Registrar telemetria**, **Desenvolvedor** e **Atividade**. Em
+**Sensores e dispositivos**, é possível consultar leituras, pausar ou retomar
+sensores e controlar a OLED. Para pausar o pedal, os encoders ou todos, desarme
+a tração. Alterar esses controles pelo painel exige a senha de permissão. Os
+controles novos dependem de firmwares compatíveis no Mestre e na Equipe.
 Cada sensor mostra se está lendo, pausado ou sem leitura válida. Os detalhes
 reúnem os valores por grandeza e os contadores do barramento I²C. A recuperação
 do MPU6050 e do INA228 ocorre no serviço de aquisição, em condições específicas
 de falha. A supervisão trata a recuperação de tarefas por módulo.
 
-Em **Sensores**, o cartão **Acelerador** mostra a tensão do pedal no GPIO5,
+Em **Sensores e dispositivos**, o cartão **Acelerador** mostra a tensão do pedal no GPIO5,
 a posição lida, o acelerador permitido e a última referência aceita pelo
 MCP4725. A confirmação de zero é a resposta do DAC à escrita por I²C.
 O quadro de seletores mostra a marcha física, o sentido selecionado e se o
@@ -122,7 +137,7 @@ independentemente dessa escolha. O cartão Google também permite iniciar a
 sincronização dos arquivos pendentes e acompanhar o progresso informado pelo
 mestre. Uma requisição lenta ou falha pode reduzir a taxa efetiva no navegador.
 Gráficos e CSV do navegador acumulam dados apenas enquanto a página está aberta.
-O CSV usa o horário local do navegador com o deslocamento de fuso em cada amostra.
+O CSV usa o horário de Brasília no nome e no horário de cada amostra.
 Os gráficos combinam séries no mesmo intervalo de tempo, com duas escalas e
 unidades nas laterais. Movimento mostra velocidade (escala inicial de 0 a 30 km/h,
 expandida quando uma amostra excede esse valor e restaurada depois)
@@ -190,9 +205,10 @@ Veja [Prévias da Equipe e de Visitantes](ferramentas.md#prévias-da-equipe-e-de
 O painel da Equipe exibe a quantidade de dispositivos conectados aos pontos de
 acesso Equipe e Visitantes. As listas de endereço MAC, tempo conectado e ações de
 desconexão ficam na página Comandos, separadas da rede externa do mestre usada
-para OTA e Google. O limite de sessão Wi-Fi é 15 minutos por padrão, pode ser alterado
-ou desativado com 0, e desconecta a estação ao expirar. Ele não altera o prazo
-do DHCP nem impede que um dispositivo com a senha salva se reconecte.
+para OTA e Google. A Equipe usa sessões sem limite por padrão. Visitantes
+mantém o padrão de 15 minutos. Os valores gravados são reaplicados na partida.
+O limite, quando definido, desconecta a estação ao expirar. O valor 0 permite
+sessões sem limite, e um dispositivo com a senha salva pode se reconectar.
 
 | Método e rota | Função |
 |---|---|
@@ -236,7 +252,18 @@ HTTP; a ordem e as validações estão em `preparar_acao_mestre` no
 `src/servicos/servidor_web.c`. O painel já prepara esses campos e pede confirmação
 antes do envio. Respostas retornam `ok`, código, identificador de solicitação,
 tentativas e duração, ou um erro. Requisições com método ou consulta incompatível
-são rejeitadas. A fila de comandos evita disputas com a recepção UART.
+são rejeitadas. A fila de comandos evita disputas com a recepção UART. A parada
+de emergência via painel usa tarefa e pilha reservadas. O servidor ainda aloca a
+cópia da requisição HTTP, e o envio compartilha a UART com os demais comandos.
+
+Em **Comandos → Desenvolvedor → Mestre → Arquivos do cartão SD**, a Equipe
+lista e baixa logs e CSVs pela rede local da Equipe sem pedir senha. A limpeza
+do cartão continua usando a senha de permissão do Mestre. Falhas transitórias
+de leitura são repetidas antes de o painel encerrar a operação. Para a
+telemetria em gravação, a cópia vai até a última
+linha completa disponível no início do download. O arquivo original continua
+sendo gravado. Os dados trafegam pela UART em blocos pequenos, por isso
+arquivos maiores podem demorar.
 
 | Ação POST (`consulta`) | Corpo `text/plain` |
 |---|---|
@@ -294,7 +321,7 @@ a energia para calcular o consumo médio.
 
 `include/nucleo/configuracao.h` define o AP `NEXUS-Visitantes`, canal 1,
 até dez clientes, largura solicitada de 20 MHz e potência máxima solicitada de
-16 dBm, além da UART1 em GPIO 5 (RX) e 6 (TX). Canal, largura e potência podem
+16 dBm, além da UART1 em GPIO 6 (RX) e 5 (TX). Canal, largura e potência podem
 ser alterados por flags de compilação dentro dos limites do cabeçalho. O driver
 registra os valores efetivamente aplicados. O AP usa `192.168.4.1`, DHCP e DNS
 cativo local opcional: quando ativo, responde consultas IPv4 com o IP do painel.

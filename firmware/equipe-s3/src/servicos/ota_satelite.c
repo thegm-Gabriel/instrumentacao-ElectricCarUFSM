@@ -13,6 +13,7 @@
 #include "freertos/portmacro.h"
 #include "freertos/task.h"
 #include "protocolo_ota_satelites.h"
+#include "protocolo_telemetria.h"
 
 static const char *TAG = "ota_satelite";
 static configuracao_servico_ota_satelite_t configuracao_atual;
@@ -24,6 +25,9 @@ static uint8_t sha256_esperado[OTA_SATELITE_TAMANHO_SHA256];
 static uint32_t proxima_sequencia;
 static int64_t ultimo_dado_ms;
 static bool firmware_em_observacao;
+static bool validando_firmware = true;
+static int64_t inicio_etapa_ms;
+static uint32_t duracao_etapa_ms;
 
 static void copiar_situacao(situacao_servico_ota_satelite_t *destino)
 {
@@ -105,6 +109,13 @@ static esp_err_t iniciar_transferencia(
         (void)responder(cabecalho, OTA_SATELITE_RESPOSTA_TAMANHO_INVALIDO,
                         OTA_SATELITE_FASE_FALHA, ESP_ERR_INVALID_ARG, 0);
         return ESP_ERR_INVALID_ARG;
+    }
+
+    // A próxima gravação apagaria a imagem usada para voltar durante a observação.
+    if (servico_ota_satelite_firmware_em_observacao()) {
+        (void)responder(cabecalho, OTA_SATELITE_RESPOSTA_ESTADO_INVALIDO,
+                        OTA_SATELITE_FASE_FALHA, ESP_ERR_INVALID_STATE, 0);
+        return ESP_ERR_INVALID_STATE;
     }
 
     situacao_servico_ota_satelite_t atual;
@@ -300,6 +311,34 @@ bool servico_ota_satelite_firmware_em_observacao(void)
     return pendente;
 }
 
+void servico_ota_satelite_iniciar_etapa(bool validando, uint32_t duracao_ms)
+{
+    const int64_t agora_ms = esp_timer_get_time() / 1000;
+    portENTER_CRITICAL(&trava);
+    validando_firmware = validando;
+    inicio_etapa_ms = agora_ms;
+    duracao_etapa_ms = duracao_ms;
+    portEXIT_CRITICAL(&trava);
+}
+
+uint32_t servico_ota_satelite_estado_boot(void)
+{
+    portENTER_CRITICAL(&trava);
+    const bool ativo = firmware_em_observacao;
+    const bool validando = validando_firmware;
+    const int64_t inicio_ms = inicio_etapa_ms;
+    const uint32_t duracao_ms = duracao_etapa_ms;
+    portEXIT_CRITICAL(&trava);
+
+    if (!ativo) return 0u;
+    const int64_t decorrido_ms = esp_timer_get_time() / 1000 - inicio_ms;
+    const uint32_t percentual = duracao_ms == 0 ? 0u :
+        decorrido_ms >= duracao_ms ? 100u : (uint32_t)(100 * decorrido_ms / duracao_ms);
+    return ESTADO_SATELITE_OTA_EM_OBSERVACAO | CAPACIDADE_SATELITE_OTA_PROGRESSO |
+        (validando ? ESTADO_SATELITE_OTA_VALIDANDO : 0u) |
+        (percentual << SATELITE_OTA_PROGRESSO_DESLOCAMENTO);
+}
+
 esp_err_t servico_ota_satelite_iniciar(
     const configuracao_servico_ota_satelite_t *configuracao)
 {
@@ -309,11 +348,11 @@ esp_err_t servico_ota_satelite_iniciar(
     }
     configuracao_atual = *configuracao;
     limpar_transferencia();
-    const bool pendente = firmware_pendente();
+    const bool em_observacao = configuracao->iniciar_em_observacao || firmware_pendente();
     portENTER_CRITICAL(&trava);
     situacao = (situacao_servico_ota_satelite_t){0};
     situacao.iniciado = true;
-    firmware_em_observacao = pendente;
+    firmware_em_observacao = em_observacao;
     situacao.ultimo_erro = ESP_OK;
     portEXIT_CRITICAL(&trava);
     ESP_LOGI(TAG, "%s: receptor OTA pela UART pronto; firmware atual=%s",
@@ -333,10 +372,14 @@ esp_err_t servico_ota_satelite_confirmar_firmware_em_execucao(void)
                  esp_err_to_name(erro));
         return erro;
     }
+    return ESP_OK;
+}
+
+void servico_ota_satelite_encerrar_observacao(void)
+{
     portENTER_CRITICAL(&trava);
     firmware_em_observacao = false;
     portEXIT_CRITICAL(&trava);
-    return ESP_OK;
 }
 
 esp_err_t servico_ota_satelite_processar_quadro(const uint8_t *quadro,

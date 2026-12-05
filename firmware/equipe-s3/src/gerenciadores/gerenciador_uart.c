@@ -2,10 +2,13 @@
 #include "gerenciadores/gerenciador_uart.h"
 
 #include <limits.h>
+#include <stdatomic.h>
 
 #include "nucleo/configuracao.h"
+#include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -16,6 +19,7 @@ static SemaphoreHandle_t mutex_rx;
 static SemaphoreHandle_t mutex_estatisticas;
 static QueueHandle_t fila_eventos;
 static estatisticas_gerenciador_uart_t estado;
+static atomic_bool fifo_perdeu_bytes;
 
 static void registrar_erro(esp_err_t erro, bool transmissao)
 {
@@ -35,48 +39,48 @@ static void tarefa_eventos_uart(void *argumento)
 {
     (void)argumento;
     uart_event_t evento;
+    int64_t proximo_log_us = 0;
+    uint32_t eventos_suprimidos = 0;
     while (true) {
         if (xQueueReceive(fila_eventos, &evento, portMAX_DELAY) != pdTRUE) continue;
-        if (evento.type == UART_DATA) continue;
-
+        if (evento.type == UART_FIFO_OVF) atomic_store(&fifo_perdeu_bytes, true);
         xSemaphoreTake(mutex_estatisticas, portMAX_DELAY);
+        bool falha = true;
+        bool observado = true;
         switch (evento.type) {
-            case UART_FIFO_OVF:
-                estado.estouros_fifo++;
-                ESP_LOGE(TAG, "Overflow no FIFO de recepcao");
-                break;
-            case UART_BUFFER_FULL:
-                estado.buffers_cheios++;
-                ESP_LOGE(TAG, "Buffer de recepcao cheio");
-                break;
-            case UART_FRAME_ERR:
-                estado.erros_quadro++;
-                ESP_LOGE(TAG, "Erro de quadro UART; verifique baud rate e sinal eletrico");
-                break;
-            case UART_PARITY_ERR:
-                estado.erros_paridade++;
-                ESP_LOGE(TAG, "Erro de paridade UART");
-                break;
-            case UART_BREAK:
-                estado.sinais_break++;
-                ESP_LOGW(TAG, "Sinal de break detectado na UART");
-                break;
-            default:
-                ESP_LOGW(TAG, "Evento UART nao tratado: %d", evento.type);
-                break;
+            case UART_FIFO_OVF: estado.estouros_fifo++; break;
+            case UART_BUFFER_FULL: estado.buffers_cheios++; falha = false; break;
+            case UART_FRAME_ERR: estado.erros_quadro++; break;
+            case UART_PARITY_ERR: estado.erros_paridade++; break;
+            case UART_BREAK: estado.sinais_break++; falha = false; break;
+            default: observado = false; falha = false; break;
         }
-        estado.erros_recepcao++;
-        estado.ultimo_erro_recepcao = ESP_FAIL;
+        if (falha) {
+            estado.erros_recepcao++;
+            estado.ultimo_erro_recepcao = ESP_FAIL;
+        }
         xSemaphoreGive(mutex_estatisticas);
+        if (!observado) continue;
 
-        if (evento.type == UART_FIFO_OVF || evento.type == UART_BUFFER_FULL) {
-            if (xSemaphoreTake(mutex_rx, pdMS_TO_TICKS(10)) == pdTRUE) {
-                uart_flush_input(UART_TELEMETRIA);
-                xQueueReset(fila_eventos);
-                xSemaphoreGive(mutex_rx);
-            }
+        const int64_t agora_us = esp_timer_get_time();
+        if (agora_us >= proximo_log_us) {
+            proximo_log_us = agora_us + 5000000;
+            ESP_LOGW(TAG, "Evento RX UART %d (suprimidos: %lu)", evento.type,
+                     (unsigned long)eventos_suprimidos);
+            eventos_suprimidos = 0;
+        } else {
+            eventos_suprimidos++;
         }
     }
+}
+
+// O driver devolve os bytes retidos por UART_BUFFER_FULL quando há espaço.
+static bool resincronizar_recepcao(void)
+{
+    if (!atomic_exchange(&fifo_perdeu_bytes, false)) return false;
+    const esp_err_t erro = uart_flush_input(UART_TELEMETRIA);
+    if (erro != ESP_OK) registrar_erro(erro, false);
+    return true;
 }
 
 esp_err_t gerenciador_uart_iniciar(void)
@@ -108,6 +112,8 @@ esp_err_t gerenciador_uart_iniciar(void)
         erro = uart_set_pin(UART_TELEMETRIA, PINO_UART_TX, PINO_UART_RX,
                             UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
     }
+    // Mantém o nível de repouso quando o TX do Mestre está em alta impedância.
+    if (erro == ESP_OK) erro = gpio_pullup_en(PINO_UART_RX);
     if (erro != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao configurar UART: %s", esp_err_to_name(erro));
         uart_driver_delete(UART_TELEMETRIA);
@@ -170,6 +176,7 @@ esp_err_t gerenciador_uart_enviar(const void *dados, size_t tamanho)
     if (resultado == ESP_OK) {
         estado.envios_ok++;
         estado.bytes_enviados += tamanho;
+        estado.ultimo_erro_envio = ESP_OK;
     } else {
         estado.erros_envio++;
         estado.ultimo_erro_envio = resultado;
@@ -192,11 +199,19 @@ int gerenciador_uart_receber(void *buffer, size_t capacidade, TickType_t tempo_l
         registrar_erro(ESP_ERR_TIMEOUT, false);
         return -1;
     }
+    if (resincronizar_recepcao()) {
+        xSemaphoreGive(mutex_rx);
+        return -1;
+    }
     int recebidos = uart_read_bytes(UART_TELEMETRIA, buffer, 1, tempo_limite);
     if (recebidos == 1 && capacidade > 1) {
         const int disponiveis = uart_read_bytes(
             UART_TELEMETRIA, (uint8_t *)buffer + 1, capacidade - 1, 0);
         if (disponiveis > 0) recebidos += disponiveis;
+    }
+    if (resincronizar_recepcao()) {
+        xSemaphoreGive(mutex_rx);
+        return -1;
     }
     xSemaphoreGive(mutex_rx);
 

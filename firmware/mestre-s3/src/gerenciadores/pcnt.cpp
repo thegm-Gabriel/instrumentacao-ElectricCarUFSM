@@ -178,7 +178,7 @@ esp_err_t gerenciador_contador_pulsos_ler(ContadorPulsosId id,
     uint32_t geracao_antes = 0;
     uint32_t geracao_depois = 0;
     esp_err_t erro = ESP_OK;
-    do {
+    for (unsigned tentativa = 0; tentativa < 3; ++tentativa) {
         portENTER_CRITICAL(&trava_estatisticas);
         geracao_antes = instancia->geracao_contagem;
         portEXIT_CRITICAL(&trava_estatisticas);
@@ -193,7 +193,12 @@ esp_err_t gerenciador_contador_pulsos_ler(ContadorPulsosId id,
         base_depois = instancia->contagem_base;
         geracao_depois = instancia->geracao_contagem;
         portEXIT_CRITICAL(&trava_estatisticas);
-    } while (geracao_antes != geracao_depois);
+        if (geracao_antes == geracao_depois) break;
+    }
+    if (geracao_antes != geracao_depois) {
+        registrar_erro(*instancia, ESP_ERR_TIMEOUT);
+        return ESP_ERR_TIMEOUT;
+    }
 
     if (valor_hardware < 0) {
         registrar_erro(*instancia, ESP_ERR_INVALID_RESPONSE);

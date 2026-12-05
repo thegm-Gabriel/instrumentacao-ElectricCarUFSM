@@ -10,7 +10,6 @@
 #include "freertos/task.h"
 #include "servicos/manutencao/ota_satelites.h"
 #include "gerenciadores/uart.h"
-#include "nucleo/configuracao/placa.h"
 #include "nucleo/configuracao/comunicacao.h"
 #include "protocolo_enlace_uart.h"
 #include "protocolo_telemetria.h"
@@ -87,6 +86,7 @@ esp_err_t recuperar_uart_visitantes() {
 void tarefa_recepcao(void* argumento) {
     auto& canal = *static_cast<CanalEnlace*>(argumento);
     uint8_t lote[64];
+    (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     while (true) {
         const int recebidos = gerenciador_uart_receber(
             canal.origem, lote, sizeof(lote), pdMS_TO_TICKS(100));
@@ -193,6 +193,8 @@ esp_err_t servico_enlace_satelites_iniciar() {
         (void)servico_supervisao_alimentar(modulo);
     }
     iniciado = true;
+    // Em caso de falha parcial, nenhuma tarefa terá começado a despachar comandos.
+    for (auto& canal : canais) xTaskNotifyGive(canal.tarefa);
     ESP_LOGI(ETIQUETA,
              "Enlace dos satélites pronto e supervisionado: telemetria, comandos e OTA");
     return ESP_OK;

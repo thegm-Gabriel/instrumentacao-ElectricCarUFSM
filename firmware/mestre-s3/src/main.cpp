@@ -10,14 +10,16 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gerenciadores/guarda_rollback_ota.h"
+#include "dispositivos/saidas/gpio_veiculo.h"
 #include "nvs_flash.h"
 
-#include "nucleo/configuracao/comunicacao.h"
 #include "nucleo/configuracao/placa.h"
-#include "nucleo/configuracao/veiculo.h"
+#include "nucleo/configuracao/simulacao.h"
+#include "nucleo/configuracao/comunicacao.h"
 
 #include "servicos/comunicacao/comandos_uart.h"
 #include "servicos/comunicacao/enlace_uart.h"
+#include "servicos/comunicacao/relogio_http.h"
 #include "servicos/comunicacao/telemetria_uart.h"
 #include "servicos/comunicacao/wifi_sessoes.h"
 #include "servicos/historico/registro_sd.h"
@@ -105,15 +107,19 @@ esp_err_t inicializar_armazenamento() {
     return erro;
 }
 
-esp_err_t inicializar_aplicacao() {
-    // O enlace só começa a receber depois que telemetria e despacho de comandos
-    // estiverem prontos. A aquisição recebe aqui o destino dos erros de sensores.
-    esp_err_t erro = servico_telemetria_iniciar();
-    if (erro != ESP_OK) return erro;
-    servico_comandos_definir_despacho(comandos_mestre_despachar);
-    erro = servico_enlace_satelites_iniciar();
-    if (erro != ESP_OK) return erro;
-    return servico_aquisicao_preparar(servico_diagnostico_registrar_resultado);
+esp_err_t iniciar_enlace() {
+    const esp_err_t erro = servico_enlace_satelites_iniciar();
+    if (erro == ESP_OK) {
+        servico_telemetria_habilitar_enlace();
+        (void)servico_supervisao_desregistrar(ModuloSupervisionado::InicializacaoEnlace);
+    }
+    return erro;
+}
+
+bool modulo_em_progresso(ModuloSupervisionado modulo) {
+    const auto estado = servico_supervisao_obter_estado(modulo);
+    return estado.registrado && estado.tempo_limite_ms != 0 &&
+           estado.idade_ultimo_pulso_ms <= estado.tempo_limite_ms;
 }
 
 [[noreturn]] void rejeitar_firmware_e_encerrar(esp_err_t erro,
@@ -144,6 +150,7 @@ esp_err_t inicializar_aplicacao() {
 }  // namespace
 
 extern "C" void app_main(void) {
+    relogio_configurar_brasilia();
     // Registra o arranque antes do autoteste para acompanhar a imagem em uso.
     const bool ota_revertida = guarda_ota_registrar_partida(ETIQUETA);
     ESP_LOGI(ETIQUETA, "=== Mestre de telemetria UFSM-CS ===");
@@ -165,6 +172,10 @@ extern "C" void app_main(void) {
         rejeitar_firmware_e_encerrar(
             erro, "Hardware incompatível com a configuração N16R8");
         return;
+    }
+    erro = saidas_veiculo_iniciar();
+    if (erro != ESP_OK) {
+        rejeitar_firmware_e_encerrar(erro, "Falha ao manter saídas em estado seguro");
     }
 
     // A indicação local começa cedo para mostrar o progresso e eventuais falhas.
@@ -198,37 +209,49 @@ extern "C" void app_main(void) {
         return;
     }
 
-    atualizar_partida("SENSORES E ENLACES", 35);
-    erro = inicializar_aplicacao();
-    if (erro != ESP_OK) {
-        rejeitar_firmware_e_encerrar(erro, "Inicialização da aplicação interrompida");
-        return;
-    }
+    atualizar_partida("SENSORES E CONTROLE", 35);
+    servico_comandos_definir_despacho(comandos_mestre_despachar);
+    const esp_err_t erro_telemetria = servico_telemetria_iniciar();
+    erro = servico_aquisicao_preparar(servico_diagnostico_registrar_resultado);
+    if (erro != ESP_OK) notificar_servico_degradado("AQUISICAO", erro);
 
     erro = servico_controle_remoto_iniciar();
     if (erro != ESP_OK) {
         rejeitar_firmware_e_encerrar(erro, "Controle lógico prioritário indisponível");
         return;
     }
+    servico_sinalizacao_liberar_som();
+    const bool observando_ota = guarda_ota_monitorando();
+    esp_ota_img_states_t estado_imagem = ESP_OTA_IMG_UNDEFINED;
+    const esp_partition_t* imagem = esp_ota_get_running_partition();
+    const bool validando_ota = observando_ota &&
+        (imagem == nullptr || esp_ota_get_state_partition(imagem, &estado_imagem) != ESP_OK ||
+         estado_imagem != ESP_OTA_IMG_VALID);
 
-    // O histórico recebe uma amostra a cada 100 ms, em cadência própria.
-    // O registrador cuida da escrita e da recuperação do cartão.
-    atualizar_partida("CARTAO E HISTORICO", 50);
+    atualizar_partida("TELEMETRIA E ENLACES", 50);
+    erro = erro_telemetria == ESP_OK
+        ? servico_telemetria_iniciar_publicacao(servico_registro_telemetria_processar_amostra)
+        : erro_telemetria;
+    if (erro != ESP_OK) notificar_servico_degradado("TELEMETRIA", erro);
+    const esp_err_t erro_enlace = iniciar_enlace();
+    if (erro_enlace != ESP_OK) {
+        notificar_servico_degradado("ENLACES UART", erro_enlace);
+        const auto erro_supervisao = servico_supervisao_registrar(
+            ModuloSupervisionado::InicializacaoEnlace, "inicialização dos enlaces",
+            configuracao::INTERVALO_RECUPERACAO_ENLACE_MS, iniciar_enlace);
+        if (erro_supervisao != ESP_OK)
+            ESP_LOGE(ETIQUETA, "Nova tentativa de enlace indisponível: %s",
+                     esp_err_to_name(erro_supervisao));
+    }
+
+    // A montagem inicial restaura o backup antes dos serviços que usam a NVS.
+    atualizar_partida("CARTAO E HISTORICO", 62);
     const esp_err_t erro_registro = servico_registro_telemetria_iniciar();
     if (erro_registro != ESP_OK && erro_registro != ESP_ERR_NOT_SUPPORTED) {
         ESP_LOGW(ETIQUETA,
                  "Telemetria ao vivo ativa, mas histórico no SD indisponível: %s",
                  esp_err_to_name(erro_registro));
         notificar_servico_degradado("CARTAO SD", erro_registro);
-    }
-
-    atualizar_partida("TELEMETRIA", 62);
-    erro = servico_telemetria_iniciar_publicacao(
-        servico_registro_telemetria_processar_amostra);
-    if (erro != ESP_OK) {
-        rejeitar_firmware_e_encerrar(
-            erro, "Não foi possível iniciar a telemetria supervisionada");
-        return;
     }
 
     // A telemetria local já está ativa. Rede e interfaces são iniciadas a seguir.
@@ -275,50 +298,37 @@ extern "C" void app_main(void) {
         notificar_servico_degradado("DIAGNOSTICO", erro);
     }
 
-    // Wi-Fi e OTA fazem parte do caminho de recuperação remota. Uma imagem
-    // ainda pendente não pode ser confirmada se algum deles regrediu.
-    if (erro_wifi != ESP_OK || erro_ota != ESP_OK) {
-        if (guarda_ota_monitorando()) {
-            (void)guarda_ota_solicitar_rollback(
-                ETIQUETA, "Autoteste OTA falhou nos serviços de recuperação remota");
-        }
-        erro = servico_ota_rejeitar_firmware_em_execucao();
-        if (erro != ESP_OK) {
-            rejeitar_firmware_e_encerrar(
-                erro, "Autoteste OTA falhou nos serviços de recuperação remota");
-            return;
-        }
-    }
-    const bool observando_ota = guarda_ota_monitorando();
-    if (observando_ota)
+    if (validando_ota)
         servico_ota_informar_validacao_mestre(EstadoValidacaoOta::Validando, GUARDA_OTA_TEMPO_CONFIRMACAO_MS);
-    servico_controle_remoto_concluir_partida(observando_ota);
+    servico_controle_remoto_concluir_partida(validando_ota);
     atualizar_partida("SISTEMA PRONTO", 100);
     (void)servico_painel_local_notificar(
         TipoMensagemPainelLocal::Sucesso, "INICIALIZACAO", "SISTEMA PRONTO",
         4000);
     (void)servico_sinalizacao_notificar(EventoSinalizacao::SistemaPronto);
     if (observando_ota) {
-        // A guarda espera a janela inicial para confirmar a imagem e continua
-        // observando o firmware pelo restante do prazo de estabilização.
-        ESP_LOGI(ETIQUETA,
-                 "Observando firmware OTA por %u ms antes da confirmação",
-                 GUARDA_OTA_TEMPO_CONFIRMACAO_MS);
         TickType_t prazo = xTaskGetTickCount();
-        (void)xTaskDelayUntil(&prazo, pdMS_TO_TICKS(GUARDA_OTA_TEMPO_CONFIRMACAO_MS));
-        erro = servico_ota_confirmar_firmware_em_execucao();
-        if (erro != ESP_OK) {
-            servico_ota_informar_validacao_mestre(EstadoValidacaoOta::Falha);
-            rejeitar_firmware_e_encerrar(
-                erro, "Não foi possível confirmar o firmware em execução");
-            return;
+        uint32_t observacao_ms = GUARDA_OTA_TEMPO_ESTABILIZACAO_MS;
+        if (validando_ota) {
+            (void)xTaskDelayUntil(&prazo, pdMS_TO_TICKS(GUARDA_OTA_TEMPO_CONFIRMACAO_MS));
+            if (!modulo_em_progresso(ModuloSupervisionado::ControleVeiculo)) {
+                servico_ota_informar_validacao_mestre(EstadoValidacaoOta::Falha);
+                rejeitar_firmware_e_encerrar(ESP_ERR_TIMEOUT, "Sem progresso no autoteste OTA");
+            }
+            erro = servico_ota_confirmar_firmware_em_execucao();
+            if (erro != ESP_OK) {
+                servico_ota_informar_validacao_mestre(EstadoValidacaoOta::Falha);
+                rejeitar_firmware_e_encerrar(
+                    erro, "Não foi possível confirmar o firmware em execução");
+                return;
+            }
+            observacao_ms -= GUARDA_OTA_TEMPO_CONFIRMACAO_MS;
         }
-        constexpr uint32_t observacao_restante_ms =
-            GUARDA_OTA_TEMPO_ESTABILIZACAO_MS - GUARDA_OTA_TEMPO_CONFIRMACAO_MS;
-        servico_ota_informar_validacao_mestre(EstadoValidacaoOta::EmObservacao, observacao_restante_ms);
-        (void)xTaskDelayUntil(&prazo, pdMS_TO_TICKS(observacao_restante_ms));
+        // A espera ocorre nesta tarefa. O controle já pode seguir em paralelo.
+        servico_ota_informar_validacao_mestre(EstadoValidacaoOta::EmObservacao, observacao_ms);
+        if (validando_ota) servico_controle_remoto_concluir_partida();
+        (void)xTaskDelayUntil(&prazo, pdMS_TO_TICKS(observacao_ms));
         guarda_ota_encerrar_observacao(ETIQUETA);
-        servico_controle_remoto_concluir_partida();
         servico_ota_informar_validacao_mestre(EstadoValidacaoOta::Concluida);
     }
 }

@@ -84,7 +84,7 @@ def telemetria_simulada(inicio: float) -> dict:
         -freio * 0.12 * min(1, velocidade / 10) if freio else
         (2 + acelerador * 0.28 if acelerador else 0.8))
     tensao = 13.1 - (100 - carga) * 0.006 - corrente * 0.004
-    potencia = round(tensao * corrente)
+    potencia = round(tensao * corrente, 2)
     return {
         "valido": True,
         "idade_ms": 0,

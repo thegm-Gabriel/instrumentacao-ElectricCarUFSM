@@ -33,4 +33,5 @@ typedef struct {
 } situacao_radio_wifi_t;
 
 esp_err_t gerenciador_wifi_iniciar(void);
+void gerenciador_wifi_iniciar_portal(void);
 situacao_radio_wifi_t gerenciador_wifi_obter_radio(void);

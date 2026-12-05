@@ -20,6 +20,7 @@
 #include "servicos/manutencao/ota.h"
 #include "servicos/interface_local/sinalizacao.h"
 #include "servicos/manutencao/supervisao.h"
+#include "servicos/veiculo/telemetria_veiculo.h"
 #include "servicos/comunicacao/telemetria_uart.h"
 #include "servicos/comunicacao/wifi_sessoes.h"
 
@@ -70,6 +71,27 @@ void concluir_resumo_completo() {
     ESP_LOGI(ETIQUETA,
              "======================================================================");
     if (resumo_concluido != nullptr) xSemaphoreGive(resumo_concluido);
+}
+
+void exibir_uart(const char* nome, const EstatisticasUart& uart) {
+    ESP_LOGI(ETIQUETA,
+             "[UART %s] enviados=%lu (%llu bytes) | fila=%u pico=%u descartes=%lu | erros TX=%lu RX=%lu (desde o boot)",
+             nome, static_cast<unsigned long>(uart.envios_ok),
+             static_cast<unsigned long long>(uart.bytes_enviados),
+             static_cast<unsigned>(uart.ocupacao_fila_tx),
+             static_cast<unsigned>(uart.maior_ocupacao_fila_tx),
+             static_cast<unsigned long>(uart.mensagens_descartadas),
+             static_cast<unsigned long>(uart.erros_envio),
+             static_cast<unsigned long>(uart.erros_recepcao));
+    ESP_LOGI(ETIQUETA,
+             "[UART RX %s] quadro=%lu paridade=%lu FIFO=%lu driver=%lu espera_mutex=%lu | BREAK=%lu buffer_cheio=%lu",
+             nome, static_cast<unsigned long>(uart.erros_quadro),
+             static_cast<unsigned long>(uart.erros_paridade),
+             static_cast<unsigned long>(uart.estouros_fifo),
+             static_cast<unsigned long>(uart.erros_driver_rx),
+             static_cast<unsigned long>(uart.timeouts_mutex_rx),
+             static_cast<unsigned long>(uart.sinais_break),
+             static_cast<unsigned long>(uart.buffers_cheios));
 }
 
 void exibir_link(const char* nome, const EstatisticasLinkTelemetria& link) {
@@ -159,27 +181,8 @@ void exibir_relatorios(const DadosTelemetriaVeiculo& dados) {
             servico_telemetria_obter_estatisticas_link(SateliteTelemetria::Equipe);
         const EstatisticasLinkTelemetria link_visitantes =
             servico_telemetria_obter_estatisticas_link(SateliteTelemetria::Visitantes);
-        ESP_LOGI(ETIQUETA,
-                 "[UART EQUIPE] enviados=%lu (%llu bytes) | fila=%u pico=%u descartes=%lu | erros TX=%lu RX=%lu físicos=%lu",
-                 static_cast<unsigned long>(equipe.envios_ok),
-                 static_cast<unsigned long long>(equipe.bytes_enviados),
-                 static_cast<unsigned>(equipe.ocupacao_fila_tx),
-                 static_cast<unsigned>(equipe.maior_ocupacao_fila_tx),
-                 static_cast<unsigned long>(equipe.mensagens_descartadas),
-                 static_cast<unsigned long>(equipe.erros_envio),
-                 static_cast<unsigned long>(equipe.erros_recepcao),
-                 static_cast<unsigned long>(equipe.erros_quadro + equipe.erros_paridade));
-        ESP_LOGI(ETIQUETA,
-                 "[UART VISITANTES] enviados=%lu (%llu bytes) | fila=%u pico=%u descartes=%lu | erros TX=%lu RX=%lu físicos=%lu",
-                 static_cast<unsigned long>(visitantes.envios_ok),
-                 static_cast<unsigned long long>(visitantes.bytes_enviados),
-                 static_cast<unsigned>(visitantes.ocupacao_fila_tx),
-                 static_cast<unsigned>(visitantes.maior_ocupacao_fila_tx),
-                 static_cast<unsigned long>(visitantes.mensagens_descartadas),
-                 static_cast<unsigned long>(visitantes.erros_envio),
-                 static_cast<unsigned long>(visitantes.erros_recepcao),
-                 static_cast<unsigned long>(visitantes.erros_quadro +
-                                            visitantes.erros_paridade));
+        exibir_uart("EQUIPE", equipe);
+        exibir_uart("VISITANTES", visitantes);
         exibir_link("EQUIPE", link_equipe);
         exibir_link("VISITANTES", link_visitantes);
     }
@@ -423,7 +426,7 @@ void exibir_relatorios(const DadosTelemetriaVeiculo& dados) {
 void tarefa_relatorios(void*) {
     while (true) {
         DadosTelemetriaVeiculo copia{};
-        if (servico_telemetria_obter_ultima_amostra_local(copia) &&
+        if (telemetria_veiculo::obter_ultima(copia) &&
             servico_diagnostico_obter_resumo().valido) {
             exibir_relatorios(copia);
         }

@@ -2,6 +2,7 @@
 #include "servicos/comunicacao/comandos_uart.h"
 
 #include <cstring>
+#include <new>
 
 #include "esp_log.h"
 #include "esp_random.h"
@@ -10,14 +11,17 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "gerenciadores/uart.h"
-#include "nucleo/configuracao/placa.h"
 #include "nucleo/configuracao/tarefas.h"
 #include "nucleo/configuracao/comunicacao.h"
+#include "nucleo/memoria.h"
 
 namespace {
 constexpr char ETIQUETA[] = "servico_comandos";
+constexpr size_t CAPACIDADE_FILA_OPERACOES = 4;
+constexpr size_t RESPOSTAS_RECENTES_POR_ORIGEM = 8;
+constexpr int64_t PRAZO_REPETICAO_US = 30000000;
 static_assert(
-    COMANDO_TAMANHO_MAXIMO_QUADRO <=
+    COMANDO_TAMANHO_MAXIMO_QUADRO_ARQUIVO <=
         configuracao::TAMANHO_MAXIMO_MENSAGEM_UART_ASSINCRONA,
     "O quadro de comando excede o limite da fila UART assincrona");
 
@@ -31,7 +35,8 @@ struct RespostaRepetivel {
     uint32_t solicitacao = 0;
     uint16_t comando = 0;
     size_t tamanho = 0;
-    uint8_t quadro[COMANDO_TAMANHO_MAXIMO_QUADRO]{};
+    int64_t concluida_em_us = 0;
+    uint8_t quadro[COMANDO_TAMANHO_MAXIMO_QUADRO_ARQUIVO]{};
 };
 
 struct SolicitacaoOperacionalPendente {
@@ -44,7 +49,6 @@ struct SolicitacaoOperacionalPendente {
 struct SolicitacaoEmAndamento {
     uint32_t solicitacao = 0;
     uint16_t comando = 0;
-    bool ativa = false;
 };
 
 struct RecepcaoRearme {
@@ -59,8 +63,13 @@ TaskHandle_t tarefa_operacoes = nullptr;
 portMUX_TYPE trava_estatisticas = portMUX_INITIALIZER_UNLOCKED;
 portMUX_TYPE trava_repeticoes = portMUX_INITIALIZER_UNLOCKED;
 EstatisticasServicoComandos estatisticas{};
-RespostaRepetivel respostas_repetiveis[2]{};
-SolicitacaoEmAndamento solicitacoes_em_andamento[2]{};
+struct CacheRespostas {
+    RespostaRepetivel por_origem[2][RESPOSTAS_RECENTES_POR_ORIGEM + 1];
+};
+CacheRespostas* cache_respostas = nullptr;
+size_t proximas_respostas[2]{};
+// Uma operação ativa e até CAPACIDADE_FILA_OPERACOES aguardando.
+SolicitacaoEmAndamento solicitacoes_em_andamento[2][CAPACIDADE_FILA_OPERACOES + 1]{};
 RecepcaoRearme rearmes_recentes[4]{};
 size_t proximo_rearme_recente = 0;
 DespachoComando despachar_comando = nullptr;
@@ -83,23 +92,28 @@ void registrar_erro(esp_err_t erro) {
 void processar_solicitacao_agora(DestinoUart origem,
                                  const cabecalho_quadro_comando_t& cabecalho,
                                  const uint8_t* carga, int64_t recebido_em_us) {
-    ESP_LOGI(ETIQUETA, "Comando recebido de %s: código=%u solicitação=%lu",
+    const bool leitura_arquivo = cabecalho.comando == COMANDO_LER_ARQUIVO_SD ||
+                                cabecalho.comando == COMANDO_LER_ARQUIVO_SD_RAPIDO;
+    if (!leitura_arquivo)
+        ESP_LOGI(ETIQUETA, "Comando recebido de %s: código=%u solicitação=%lu",
              origem == DestinoUart::Equipe ? "equipe" : "visitantes",
              static_cast<unsigned>(cabecalho.comando),
              static_cast<unsigned long>(cabecalho.solicitacao));
     const size_t indice = indice_destino(origem);
+    const int64_t agora_us = esp_timer_get_time();
+    size_t tamanho_repetido = 0;
+    uint8_t quadro_repetido[COMANDO_TAMANHO_MAXIMO_QUADRO_ARQUIVO];
     portENTER_CRITICAL(&trava_repeticoes);
-    const bool repetida = respostas_repetiveis[indice].solicitacao ==
-                              cabecalho.solicitacao &&
-                          respostas_repetiveis[indice].comando ==
-                              cabecalho.comando;
-    const size_t tamanho_repetido = respostas_repetiveis[indice].tamanho;
-    uint8_t quadro_repetido[COMANDO_TAMANHO_MAXIMO_QUADRO];
-    if (repetida && tamanho_repetido > 0)
-        std::memcpy(quadro_repetido, respostas_repetiveis[indice].quadro,
-                    tamanho_repetido);
+    for (const auto& resposta : cache_respostas->por_origem[indice]) {
+        if (resposta.tamanho == 0 || resposta.solicitacao != cabecalho.solicitacao ||
+            resposta.comando != cabecalho.comando ||
+            agora_us - resposta.concluida_em_us > PRAZO_REPETICAO_US) continue;
+        tamanho_repetido = resposta.tamanho;
+        std::memcpy(quadro_repetido, resposta.quadro, tamanho_repetido);
+        break;
+    }
     portEXIT_CRITICAL(&trava_repeticoes);
-    if (repetida && tamanho_repetido > 0) {
+    if (tamanho_repetido > 0) {
         const esp_err_t erro =
             gerenciador_uart_enfileirar(origem, quadro_repetido, tamanho_repetido);
         portENTER_CRITICAL(&trava_estatisticas);
@@ -114,7 +128,7 @@ void processar_solicitacao_agora(DestinoUart origem,
         return;
     }
 
-    uint8_t carga_resposta[COMANDO_TAMANHO_MAXIMO_CARGA]{};
+    uint8_t carga_resposta[ARQUIVO_SD_CARGA_RAPIDA_MAX]{};
     uint16_t tamanho_resposta = 0;
     codigo_resposta_comando_t resultado = RESPOSTA_COMANDO_ERRO_INTERNO;
     if (despachar_comando != nullptr) {
@@ -122,7 +136,7 @@ void processar_solicitacao_agora(DestinoUart origem,
             cabecalho.comando, origem, carga, cabecalho.tamanho_carga,
             carga_resposta, &tamanho_resposta, recebido_em_us);
     }
-    uint8_t quadro[COMANDO_TAMANHO_MAXIMO_QUADRO];
+    uint8_t quadro[COMANDO_TAMANHO_MAXIMO_QUADRO_ARQUIVO];
     const size_t tamanho = protocolo_comandos_montar_quadro(
         quadro, sizeof(quadro), TIPO_QUADRO_COMANDO_RESPOSTA,
         NO_COMANDO_MESTRE, cabecalho.origem, cabecalho.comando,
@@ -131,10 +145,16 @@ void processar_solicitacao_agora(DestinoUart origem,
         // A resposta é memorizada antes do envio: se o ACK se perder, a
         // retransmissão não executará novamente uma ação com efeito colateral.
         portENTER_CRITICAL(&trava_repeticoes);
-        respostas_repetiveis[indice].solicitacao = cabecalho.solicitacao;
-        respostas_repetiveis[indice].comando = cabecalho.comando;
-        respostas_repetiveis[indice].tamanho = tamanho;
-        std::memcpy(respostas_repetiveis[indice].quadro, quadro, tamanho);
+        // Uma vaga dedicada evita que exportações em rajada expulsem comandos recentes.
+        const size_t vaga = leitura_arquivo ? RESPOSTAS_RECENTES_POR_ORIGEM
+                                            : proximas_respostas[indice];
+        auto& resposta = cache_respostas->por_origem[indice][vaga];
+        resposta.solicitacao = cabecalho.solicitacao;
+        resposta.comando = cabecalho.comando;
+        resposta.tamanho = tamanho;
+        resposta.concluida_em_us = esp_timer_get_time();
+        std::memcpy(resposta.quadro, quadro, tamanho);
+        if (!leitura_arquivo) proximas_respostas[indice] = (vaga + 1) % RESPOSTAS_RECENTES_POR_ORIGEM;
         portEXIT_CRITICAL(&trava_repeticoes);
     }
     const esp_err_t erro = tamanho == 0 ? ESP_ERR_INVALID_SIZE
@@ -148,11 +168,36 @@ void processar_solicitacao_agora(DestinoUart origem,
         estatisticas.ultimo_erro = erro;
     }
     portEXIT_CRITICAL(&trava_estatisticas);
-    ESP_LOGI(ETIQUETA,
+    if (!leitura_arquivo || resultado != RESPOSTA_COMANDO_OK || erro != ESP_OK)
+        ESP_LOGI(ETIQUETA,
              "Resposta ao comando %u enviada para %s: resultado=%u transporte=%s",
              static_cast<unsigned>(cabecalho.comando),
              origem == DestinoUart::Equipe ? "equipe" : "visitantes",
              static_cast<unsigned>(resultado), esp_err_to_name(erro));
+}
+
+void liberar_solicitacao(DestinoUart origem, const cabecalho_quadro_comando_t& cabecalho) {
+    portENTER_CRITICAL(&trava_repeticoes);
+    for (auto& pendente : solicitacoes_em_andamento[indice_destino(origem)]) {
+        if (pendente.solicitacao == cabecalho.solicitacao && pendente.comando == cabecalho.comando) {
+            pendente = {};
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&trava_repeticoes);
+}
+
+void responder_ocupado(DestinoUart origem, const cabecalho_quadro_comando_t& cabecalho) {
+    uint8_t quadro[COMANDO_TAMANHO_CABECALHO + COMANDO_TAMANHO_CRC];
+    const size_t tamanho = protocolo_comandos_montar_quadro(
+        quadro, sizeof(quadro), TIPO_QUADRO_COMANDO_RESPOSTA, NO_COMANDO_MESTRE,
+        cabecalho.origem, cabecalho.comando, cabecalho.solicitacao,
+        RESPOSTA_COMANDO_OCUPADO, nullptr, 0);
+    const esp_err_t erro = gerenciador_uart_enfileirar(origem, quadro, tamanho, 0);
+    portENTER_CRITICAL(&trava_estatisticas);
+    if (erro == ESP_OK) estatisticas.respostas_enviadas++;
+    estatisticas.ultimo_erro = erro == ESP_OK ? ESP_ERR_TIMEOUT : erro;
+    portEXIT_CRITICAL(&trava_estatisticas);
 }
 
 void tarefa_operacoes_mestre(void*) {
@@ -163,15 +208,7 @@ void tarefa_operacoes_mestre(void*) {
         processar_solicitacao_agora(solicitacao.origem,
                                     solicitacao.cabecalho,
                                     solicitacao.carga, solicitacao.recebido_em_us);
-        const size_t indice = indice_destino(solicitacao.origem);
-        portENTER_CRITICAL(&trava_repeticoes);
-        if (solicitacoes_em_andamento[indice].solicitacao ==
-                solicitacao.cabecalho.solicitacao &&
-            solicitacoes_em_andamento[indice].comando ==
-                solicitacao.cabecalho.comando) {
-            solicitacoes_em_andamento[indice] = {};
-        }
-        portEXIT_CRITICAL(&trava_repeticoes);
+        liberar_solicitacao(solicitacao.origem, solicitacao.cabecalho);
     }
 }
 
@@ -214,7 +251,13 @@ void processar_solicitacao(DestinoUart origem,
     if (cabecalho.comando != COMANDO_EXECUTAR_ACAO_MESTRE &&
         cabecalho.comando != COMANDO_CONSULTAR_SATELITE &&
         cabecalho.comando != COMANDO_GERIR_WIFI_SATELITE &&
-        cabecalho.comando != COMANDO_AJUSTAR_RADIO_SATELITE) {
+        cabecalho.comando != COMANDO_AJUSTAR_RADIO_SATELITE &&
+        cabecalho.comando != COMANDO_AUTORIZAR_ARQUIVOS_SD &&
+        cabecalho.comando != COMANDO_LIMPAR_CARTAO_SD &&
+        cabecalho.comando != COMANDO_LISTAR_ARQUIVO_SD &&
+        cabecalho.comando != COMANDO_LER_ARQUIVO_SD &&
+        cabecalho.comando != COMANDO_CATALOGO_ARQUIVOS_SD &&
+        cabecalho.comando != COMANDO_LER_ARQUIVO_SD_RAPIDO) {
         processar_solicitacao_agora(origem, cabecalho, carga, recebido_em_us);
         return;
     }
@@ -225,17 +268,18 @@ void processar_solicitacao(DestinoUart origem,
     if (cabecalho.tamanho_carga != 0) {
         std::memcpy(pendente.carga, carga, cabecalho.tamanho_carga);
     }
-    const size_t indice = indice_destino(origem);
+    SolicitacaoEmAndamento* vaga = nullptr;
+    bool ja_em_andamento = false;
     portENTER_CRITICAL(&trava_repeticoes);
-    const bool ja_em_andamento =
-        solicitacoes_em_andamento[indice].ativa &&
-        solicitacoes_em_andamento[indice].solicitacao == cabecalho.solicitacao &&
-        solicitacoes_em_andamento[indice].comando == cabecalho.comando;
-    if (!ja_em_andamento) {
-        solicitacoes_em_andamento[indice].solicitacao = cabecalho.solicitacao;
-        solicitacoes_em_andamento[indice].comando = cabecalho.comando;
-        solicitacoes_em_andamento[indice].ativa = true;
+    for (auto& operacao : solicitacoes_em_andamento[indice_destino(origem)]) {
+        if (operacao.comando == 0) {
+            if (vaga == nullptr) vaga = &operacao;
+        } else if (operacao.solicitacao == cabecalho.solicitacao && operacao.comando == cabecalho.comando) {
+            ja_em_andamento = true;
+            break;
+        }
     }
+    if (!ja_em_andamento && vaga != nullptr) *vaga = {cabecalho.solicitacao, cabecalho.comando};
     portEXIT_CRITICAL(&trava_repeticoes);
     if (ja_em_andamento) {
         portENTER_CRITICAL(&trava_estatisticas);
@@ -243,15 +287,13 @@ void processar_solicitacao(DestinoUart origem,
         portEXIT_CRITICAL(&trava_estatisticas);
         return;
     }
-    if (fila_operacoes == nullptr ||
+    if (vaga == nullptr || fila_operacoes == nullptr ||
         xQueueSend(fila_operacoes, &pendente, 0) != pdTRUE) {
-        portENTER_CRITICAL(&trava_repeticoes);
-        solicitacoes_em_andamento[indice] = {};
-        portEXIT_CRITICAL(&trava_repeticoes);
+        if (vaga != nullptr) liberar_solicitacao(origem, cabecalho);
         ESP_LOGW(ETIQUETA,
                  "Fila de ações operacionais cheia; solicitação %lu não enfileirada",
                  static_cast<unsigned long>(cabecalho.solicitacao));
-        registrar_erro(ESP_ERR_TIMEOUT);
+        responder_ocupado(origem, cabecalho);
     }
 }
 }  // namespace
@@ -265,14 +307,21 @@ esp_err_t servico_comandos_iniciar() {
         mutex_solicitacao != nullptr && tarefa_operacoes != nullptr) {
         return ESP_OK;
     }
-    fila_respostas = xQueueCreate(8, sizeof(RespostaPendente));
-    fila_operacoes = xQueueCreate(4, sizeof(SolicitacaoOperacionalPendente));
+    if (cache_respostas == nullptr) {
+        void* dados = memoria::alocar_dados(1, sizeof(CacheRespostas));
+        if (dados == nullptr) return ESP_ERR_NO_MEM;
+        // Mantém as respostas recentes mesmo quando o enlace é reiniciado.
+        cache_respostas = new (dados) CacheRespostas{};
+    }
+    fila_respostas = memoria::criar_fila_dados(8, sizeof(RespostaPendente));
+    fila_operacoes = memoria::criar_fila_dados(CAPACIDADE_FILA_OPERACOES,
+                                               sizeof(SolicitacaoOperacionalPendente));
     mutex_solicitacao = xSemaphoreCreateMutex();
     if (fila_respostas == nullptr || fila_operacoes == nullptr ||
         mutex_solicitacao == nullptr ||
         configuracao::criar_tarefa(tarefa_operacoes_mestre, "acoes_mestre", nullptr, &tarefa_operacoes) != pdPASS) {
-        if (fila_respostas != nullptr) vQueueDelete(fila_respostas);
-        if (fila_operacoes != nullptr) vQueueDelete(fila_operacoes);
+        if (fila_respostas != nullptr) memoria::excluir_fila_dados(fila_respostas);
+        if (fila_operacoes != nullptr) memoria::excluir_fila_dados(fila_operacoes);
         if (mutex_solicitacao != nullptr) vSemaphoreDelete(mutex_solicitacao);
         fila_respostas = nullptr;
         fila_operacoes = nullptr;
@@ -291,15 +340,20 @@ esp_err_t servico_comandos_encerrar() {
         return ESP_ERR_TIMEOUT;
     }
     if (fila_respostas != nullptr) {
-        vQueueDelete(fila_respostas);
+        memoria::excluir_fila_dados(fila_respostas);
         fila_respostas = nullptr;
     }
     if (tarefa_operacoes != nullptr) {
         vTaskDelete(tarefa_operacoes);
         tarefa_operacoes = nullptr;
     }
+    portENTER_CRITICAL(&trava_repeticoes);
+    for (auto& origem : solicitacoes_em_andamento) {
+        for (auto& pendente : origem) pendente = {};
+    }
+    portEXIT_CRITICAL(&trava_repeticoes);
     if (fila_operacoes != nullptr) {
-        vQueueDelete(fila_operacoes);
+        memoria::excluir_fila_dados(fila_operacoes);
         fila_operacoes = nullptr;
     }
     if (mutex_solicitacao != nullptr) {

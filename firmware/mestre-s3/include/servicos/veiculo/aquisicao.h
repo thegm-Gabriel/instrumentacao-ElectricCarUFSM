@@ -12,6 +12,7 @@ enum class SensorControlado : uint8_t {
     Encoders,
     Ina228,
     TemperaturaEsp,
+    Oled,
     Quantidade,
 };
 

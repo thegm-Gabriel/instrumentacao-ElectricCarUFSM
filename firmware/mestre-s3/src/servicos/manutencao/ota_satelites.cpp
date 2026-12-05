@@ -1,5 +1,6 @@
 // Encadeia download HTTPS e envio UART usando buffers fixos reutilizáveis.
 #include "nucleo/configuracao/tarefas.h"
+#include "nucleo/memoria.h"
 #include "servicos/manutencao/supervisao.h"
 #include "servicos/manutencao/ota_satelites.h"
 
@@ -18,7 +19,6 @@
 #include "freertos/task.h"
 #include "gerenciadores/ota_local.h"
 #include "gerenciadores/uart.h"
-#include "nucleo/configuracao/placa.h"
 #include "nucleo/configuracao/comunicacao.h"
 #include "nucleo/configuracao/ota.h"
 #include "protocolo_ota_satelites.h"
@@ -506,7 +506,7 @@ void liberar_recursos_pipeline() {
         fila_buffers_livres = nullptr;
     }
     if (fila_respostas != nullptr) {
-        vQueueDelete(fila_respostas);
+        memoria::excluir_fila_dados(fila_respostas);
         fila_respostas = nullptr;
     }
     if (memoria_pipeline != nullptr) {
@@ -525,7 +525,7 @@ esp_err_t transporte_ota_satelites_iniciar() {
         return ESP_OK;
     }
 
-    fila_respostas = xQueueCreate(8, sizeof(RespostaRecebida));
+    fila_respostas = memoria::criar_fila_dados(8, sizeof(RespostaRecebida));
     fila_buffers_livres = xQueueCreate(configuracao::QUANTIDADE_BUFFERS_PIPELINE,
                                        sizeof(uint8_t));
     fila_blocos_prontos = xQueueCreate(configuracao::QUANTIDADE_BUFFERS_PIPELINE + 1,

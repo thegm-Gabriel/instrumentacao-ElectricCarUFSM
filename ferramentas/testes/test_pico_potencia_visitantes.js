@@ -9,14 +9,13 @@ const start = source.indexOf('  function hidePeak(');
 const end = source.indexOf('\n  function setStatus(', start);
 assert(start >= 0 && end > start);
 
-let now = 100, visible = false, regen = false, timerId = 0;
+let now = 100, visible = false, timerId = 0;
 const timers = new Map(), styles = {};
 const marker = {
   style:{setProperty:(key,value)=>{styles[key]=value;}},
   classList:{
     add:key=>{if(key==='is-visible')visible=true;},
     remove:key=>{if(key==='is-visible')visible=false;},
-    toggle:(key,value)=>{if(key==='is-regen')regen=value;},
   },
   getBoundingClientRect:()=>({width:2}),
 };
@@ -40,13 +39,10 @@ sample(2100,180);
 assert.equal(visible,true);
 assert.equal(styles['--peak-position'],'30%');
 assert.equal(styles['--peak-duration'],'1000ms');
-assert.equal(regen,false);
 [...timers.values()][0]();
 assert.equal(visible,false);
 sample(6000,-160);
 sample(6500,-220);
 sample(7000,-120);
-assert.equal(visible,true);
-assert.equal(styles['--peak-position'],'22%');
-assert.equal(regen,true);
-console.log('Picos de consumo e regeneração: OK');
+assert.equal(visible,false);
+console.log('Picos de consumo e descarte de potência negativa: OK');

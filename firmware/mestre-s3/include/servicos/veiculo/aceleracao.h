@@ -5,7 +5,7 @@
 
 #include "dispositivos/entradas/mpu6050.h"
 #include "esp_err.h"
-#include "nucleo/configuracao/veiculo.h"
+#include "nucleo/configuracao/mpu6050.h"
 
 enum class EixoAceleracaoVeiculo : uint8_t {
     X = 0,
@@ -60,6 +60,7 @@ struct EstadoServicoAceleracao {
     bool eixo_longitudinal_compativel = false;
     uint16_t amostras_calibracao_coletadas = 0;
     uint32_t leituras_ok = 0;
+    int64_t instante_leitura_us = 0;
     uint32_t erros_leitura = 0;
     esp_err_t ultimo_erro = ESP_OK;
 };

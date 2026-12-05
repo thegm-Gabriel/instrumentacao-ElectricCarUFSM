@@ -1,7 +1,6 @@
 // Gera dados veiculares simulados para validação sem sensores.
 #include "servicos/veiculo/simulador.h"
-#include "nucleo/configuracao/placa.h"
-#include "nucleo/configuracao/veiculo.h"
+#include "nucleo/calculos_veiculo.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -11,6 +10,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "nucleo/configuracao/simulacao.h"
 
 namespace {
 constexpr char ETIQUETA[] = "simulador_telemetria";
@@ -247,19 +247,28 @@ esp_err_t servico_simulador_telemetria_gerar(DadosTelemetriaVeiculo* dados) {
 
     *dados = {};
     dados->simulado = true;
+    dados->instante_amostra_us = agora_us;
+    dados->instante_pedal_us = agora_us;
+    dados->instante_eletrica_us = agora_us;
+    dados->instante_mpu_us = agora_us;
+    dados->instante_velocidade_us = agora_us;
+    dados->instante_soc_us = agora_us;
+    dados->velocidade_valida = true;
     dados->marcha = movimento.marcha;
     dados->velocidade_kmh = movimento.velocidade_kmh;
     dados->aceleracao_ms2 = movimento.aceleracao_ms2;
-    dados->aceleracao_g = dados->aceleracao_ms2 / 9.80665f;
+    dados->aceleracao_g = dados->aceleracao_ms2 / calculos_veiculo::GRAVIDADE_PADRAO_MS2;
     dados->acelerador_percentual = movimento.acelerador_percentual;
     dados->freio_percentual = movimento.freio_percentual;
     dados->carga_percentual = carga_percentual;
     dados->corrente_a = corrente_a;
     dados->tensao_pacote_v = 13.10f - (100.0f - dados->carga_percentual) * 0.006f -
                              dados->corrente_a * 0.004f;
-    dados->potencia_w = dados->tensao_pacote_v * dados->corrente_a;
+    dados->potencia_w = calculos_veiculo::potencia_w(dados->tensao_pacote_v, dados->corrente_a);
     dados->eletrica_valida = true;
-    dados->autonomia_km = dados->carga_percentual * 0.62f;
+    dados->autonomia_km = calculos_veiculo::alcance_com_carga(
+        dados->carga_percentual, configuracao::ALCANCE_SIMULADO_COM_CARGA_CHEIA_KM);
+    dados->autonomia_valida = true;
     dados->percurso_km = percurso_km;
     dados->odometro_km = 1250.0f + percurso_km;
     dados->tensao_adc_bruta = static_cast<uint16_t>(
@@ -286,16 +295,16 @@ esp_err_t servico_simulador_telemetria_gerar(DadosTelemetriaVeiculo* dados) {
             AMPLITUDES[indice] * std::sin(tempo_s / PERIODOS[indice] + indice * 0.8f);
     }
 
-    const float escala_acelerometro = 16384.0f / 9.80665f;
+    const float escala_acelerometro = 16384.0f / calculos_veiculo::GRAVIDADE_PADRAO_MS2;
     dados->aceleracao_x = limitar_inteiro(dados->aceleracao_ms2 * escala_acelerometro);
     dados->aceleracao_y = limitar_inteiro(280.0f * std::sin(tempo_s / 2.7f));
     dados->aceleracao_z = limitar_inteiro(16384.0f + 180.0f * std::sin(tempo_s / 3.1f));
     dados->aceleracao_x_g = dados->aceleracao_x / 16384.0f;
     dados->aceleracao_y_g = dados->aceleracao_y / 16384.0f;
     dados->aceleracao_z_g = dados->aceleracao_z / 16384.0f;
-    dados->aceleracao_x_ms2 = dados->aceleracao_x_g * 9.80665f;
-    dados->aceleracao_y_ms2 = dados->aceleracao_y_g * 9.80665f;
-    dados->aceleracao_z_ms2 = dados->aceleracao_z_g * 9.80665f;
+    dados->aceleracao_x_ms2 = dados->aceleracao_x_g * calculos_veiculo::GRAVIDADE_PADRAO_MS2;
+    dados->aceleracao_y_ms2 = dados->aceleracao_y_g * calculos_veiculo::GRAVIDADE_PADRAO_MS2;
+    dados->aceleracao_z_ms2 = dados->aceleracao_z_g * calculos_veiculo::GRAVIDADE_PADRAO_MS2;
     dados->giroscopio_x = limitar_inteiro(80.0f * std::sin(tempo_s / 2.0f));
     dados->giroscopio_y = limitar_inteiro(55.0f * std::cos(tempo_s / 2.8f));
     dados->giroscopio_z = limitar_inteiro(140.0f * std::sin(tempo_s / 4.2f));

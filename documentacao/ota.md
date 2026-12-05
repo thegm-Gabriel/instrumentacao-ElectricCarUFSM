@@ -68,15 +68,18 @@ A sessão identifica todos os quadros: um `CANCELAR` de sessão antiga não abor
 uma transferência nova. O prazo de uma transferência parcial é verificado pelo
 receptor mesmo quando continua chegando tráfego de outra família pela UART.
 A imagem nova fica pendente enquanto Wi-Fi, UART e servidor web inicializam e por
-mais 2 min de observação. Se reiniciar antes da confirmação, o bootloader retorna
+mais 15 s de validação. Se reiniciar antes da confirmação, o bootloader retorna
 à versão anterior. Depois da confirmação, o firmware ainda observa reinícios por
 panic ou watchdog até completar 5 min; três eventos desse tipo solicitam
 rollback. A contagem fica na memória RTC e é perdida em um corte total de energia.
-O mesmo mecanismo protege o Mestre. Quando o ACK final se perde, o Mestre
-consulta pela UART se a versão esperada voltou a responder. **Em observação**
-indica que ela já está em execução e o boot ainda está pendente. **Concluído**
-indica que o satélite confirmou a imagem. Para firmware que só informa a
-versão, o painel usa **Versão em execução**. O lote pode prosseguir assim que
+O mesmo mecanismo protege o Mestre. A tração pode armar após a confirmação da
+imagem, enquanto o restante da observação ocorre em segundo plano. Quando o ACK final se perde, o Mestre
+consulta pela UART se a versão esperada voltou a responder. O satélite anuncia
+**Em observação** durante toda a janela de 5 min, inclusive depois de confirmar
+a imagem ao bootloader. Uma nova gravação no mesmo satélite fica bloqueada
+nesse período para preservar a imagem de recuperação. **Concluído** indica que
+a janela terminou. Para firmware que só informa a versão, o painel usa
+**Versão em execução**. O lote pode prosseguir com os demais módulos assim que
 o satélite voltar com a versão esperada.
 
 No mestre, o download dos firmwares dos satélites usa três buffers fixos de 4 KiB
@@ -113,8 +116,12 @@ pio run -d firmware\equipe-s3 -e esp32-c3-supermini-plus -t upload
 pio run -d firmware\visitantes-s3 -e esp32-c3-supermini-plus -t upload
 ```
 
-Depois dessa preparação, os satélites continuam usando os GPIO 5 (RX) e 6 (TX) dos
-SuperMini Plus. O GND deve ser comum ao mestre. As pastas `equipe-s3` e `visitantes-s3` e as chaves correspondentes do manifesto foram mantidas para compatibilidade com as ferramentas e o Mestre. Os binários de release `equipe-c3.bin` e `visitantes-c3.bin` identificam o chip de destino.
+A UART da Equipe usa os GPIOs 20 (RX) e 21 (TX). A de Visitantes usa os GPIOs
+6 (RX) e 5 (TX). O GND deve ser comum ao mestre. As pastas `equipe-s3` e `visitantes-s3` e as chaves correspondentes do manifesto foram mantidas para compatibilidade com as ferramentas e o Mestre. Os binários de release `equipe-c3.bin` e `visitantes-c3.bin` identificam o chip de destino.
+
+A versão com UART a 500.000 baud precisa estar nas três placas para os enlaces
+funcionarem. Se as placas ainda usam 1.000.000 baud, atualize o conjunto por USB.
+Uma combinação das duas taxas interrompe a telemetria e a OTA via UART.
 
 ## Menu do mestre
 
@@ -291,6 +298,11 @@ sincronização e um cancelamento durante a preparação da rede ou o download.
 No primeiro caso, confira que a oferta ainda pode ser autorizada dentro do
 prazo original. No segundo, confira **Cancelado** e a versão ativa do Mestre.
 Após **Aplicado**, verifique o reinício e a versão informada pela nova imagem.
+
+Se o Mestre ficar sem Wi-Fi antes de baixar o firmware, a OTA fica adiada. O
+painel mostra um aviso e a verificação pode ser refeita manualmente ou no
+intervalo programado. A indisponibilidade da rede nessa etapa não conta como
+falha de atualização nem desarma o veículo.
 
 Se o mestre não encontrar uma atualização, confira: se o release com quatro
 anexos está disponível como o mais recente; se o manifesto usa as URLs e a

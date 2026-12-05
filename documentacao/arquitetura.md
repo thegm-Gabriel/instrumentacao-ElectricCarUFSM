@@ -187,7 +187,9 @@ Alterar o intervalo UART muda a frequência de publicação. Controle, cálculo 
 velocidade, aquisição dos sensores e registro local continuam com seus períodos próprios. Os
 comandos recebidos pela UART entram por evento e são validados no Mestre.
 
-A transmissão UART usa uma fila independente por destino. O protocolo compartilhado
+A transmissão UART mantém, em cada destino, uma fila de comandos e uma vaga
+substituível para a telemetria mais recente. Cada satélite tem sequência e cadência
+próprias, inclusive durante a OTA. O protocolo compartilhado
 v5 identifica versão, tipo e tamanho da carga, transporta as grandezas processadas
 do MPU6050 e protege o quadro com CRC-16. Assim,
 o ciclo de aquisição não aguarda a conclusão física de cada transmissão e os

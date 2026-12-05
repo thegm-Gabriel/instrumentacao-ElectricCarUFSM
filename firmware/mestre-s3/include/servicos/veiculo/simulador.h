@@ -4,8 +4,8 @@
 #include <cstdint>
 
 #include "nucleo/dados_telemetria_veiculo.h"
-#include "nucleo/configuracao/veiculo.h"
 #include "esp_err.h"
+#include "nucleo/configuracao/simulacao.h"
 
 esp_err_t servico_simulador_telemetria_iniciar(
     uint16_t dinamica_percentual = configuracao::DINAMICA_SIMULACAO_PERCENTUAL);

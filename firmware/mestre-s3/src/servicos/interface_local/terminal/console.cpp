@@ -1,4 +1,5 @@
 // Implementa o menu serial interativo de operação e diagnóstico.
+#include "nucleo/configuracao/tracao.h"
 #include "nucleo/configuracao/tarefas.h"
 #include "servicos/interface_local/terminal/console.h"
 
@@ -6,6 +7,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -16,14 +18,14 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
-#include "nucleo/configuracao/placa.h"
 #include "nucleo/configuracao/interface.h"
-#include "nucleo/configuracao/veiculo.h"
+#include "protocolo_comandos.h"
 #include "servicos/veiculo/controle.h"
 #include "servicos/manutencao/diagnostico.h"
 #include "servicos/manutencao/ota.h"
 #include "servicos/historico/registro_sd.h"
 #include "servicos/interface_local/relatorios.h"
+#include "servicos/interface_local/sinalizacao.h"
 #include "servicos/comunicacao/wifi_sessoes.h"
 #include "servicos/interface_local/terminal/interno.h"
 
@@ -52,7 +54,11 @@ enum class TelaTerminal : uint8_t {
     Intervalos,
     EscolherIntervalo,
     Wifi,
+    TesteBuzzerFrequencia,
+    TesteBuzzerDuracao,
 };
+
+uint32_t frequencia_teste_buzzer_hz = TESTE_BUZZER_FREQUENCIA_PADRAO_HZ;
 
 using TratadorOpcao = void (*)(unsigned long opcao);
 
@@ -71,7 +77,7 @@ constexpr OpcaoMenu OPCOES_PRINCIPAL_MONITORAMENTO[] = {
     {11, "Ver estado rápido do sistema"},
     {3, "Configurar intervalos dos relatórios"},
     {4, "Pausar ou retomar relatórios periódicos"},
-    {7, "Sensores e diagnóstico"},
+    {7, "Sensores e dispositivos"},
     {12, "Controle do veículo e pedal"},
 };
 
@@ -84,6 +90,7 @@ constexpr OpcaoMenu OPCOES_PRINCIPAL_CONECTIVIDADE[] = {
 
 constexpr OpcaoMenu OPCOES_PRINCIPAL_FERRAMENTAS[] = {
     {10, "Avisos, logs e aparência do terminal"},
+    {13, "Testar buzzer"},
 };
 
 struct FonteLogTerminal {
@@ -121,7 +128,7 @@ static_assert(ESP_LOG_NONE == 0 && ESP_LOG_ERROR == 1 && ESP_LOG_WARN == 2 && ES
 // as mensagens do ESP-IDF forem silenciadas.
 constexpr const char* etiquetas_projeto_adicionais[] = {
     "contador_pulsos", "controle_remoto", "encoder_incremental", "gerenciador_ota",
-    "gerenciador_uart", "ina228", "indicadores",
+    "ina228", "indicadores",
     "adc_pedal", "mestre", "mpu6050", "painel_local", "tela_ssd1306",
 };
 std::atomic<SemaphoreHandle_t> mutex_logs{nullptr};
@@ -134,12 +141,18 @@ esp_log_level_t nivel_efetivo_fonte(esp_log_level_t nivel, bool apenas_projeto) 
     return apenas_projeto && nivel > ESP_LOG_WARN ? ESP_LOG_WARN : nivel;
 }
 
+void aplicar_nivel_fonte(const FonteLogTerminal& fonte) {
+    const auto nivel = nivel_efetivo_fonte(fonte.nivel, apenas_avisos_projeto);
+    esp_log_level_set(fonte.etiqueta, nivel);
+    if (std::strcmp(fonte.etiqueta, "enlace_satelites") == 0)
+        esp_log_level_set("gerenciador_uart", nivel);
+}
+
 void aplicar_niveis_logs() {
     esp_log_level_set("*", apenas_avisos_projeto ? ESP_LOG_NONE : nivel_global_logs);
     for (const char* etiqueta : etiquetas_projeto_adicionais)
         esp_log_level_set(etiqueta, apenas_avisos_projeto ? ESP_LOG_WARN : nivel_global_logs);
-    for (const auto& fonte : fontes_log)
-        esp_log_level_set(fonte.etiqueta, nivel_efetivo_fonte(fonte.nivel, apenas_avisos_projeto));
+    for (const auto& fonte : fontes_log) aplicar_nivel_fonte(fonte);
 }
 
 esp_err_t configurar_logs(AjusteLogsTerminal ajuste, uint8_t alvo, uint8_t valor) {
@@ -168,7 +181,7 @@ esp_err_t configurar_logs(AjusteLogsTerminal ajuste, uint8_t alvo, uint8_t valor
             if (valor > ESP_LOG_INFO) return ESP_ERR_INVALID_ARG;
             auto& fonte = fontes_log[alvo];
             fonte.nivel = static_cast<esp_log_level_t>(valor);
-            esp_log_level_set(fonte.etiqueta, nivel_efetivo_fonte(fonte.nivel, apenas_avisos_projeto));
+            aplicar_nivel_fonte(fonte);
             return ESP_OK;
         }
     }
@@ -311,6 +324,8 @@ void mostrar_estado_rapido() {
                 servico_ota_nome_estado(ota.estado),
                 sd.cartao_disponivel ? "pronto" : "indisponível",
                 static_cast<unsigned long>(sd.arquivos_pendentes));
+    if (sd.ultimo_erro_log != 0)
+        std::printf("  Falha ao gravar log no SD (errno=%d)\r\n", sd.ultimo_erro_log);
     std::printf("  Satélites: equipe %s, visitantes %s\r\n",
                 saude.equipe_respondendo ? "respondendo" : "sem resposta",
                 saude.visitantes_respondendo ? "respondendo" : "sem resposta");
@@ -483,11 +498,43 @@ void tratar_menu_principal(unsigned long opcao) {
             tela_atual = TelaTerminal::ControleVeiculo;
             mostrar_menu_controle_veiculo();
             break;
+        case 13:
+            tela_atual = TelaTerminal::TesteBuzzerFrequencia;
+            imprimir_prompt("Frequência do buzzer em Hz: 200 a 5000. Digite 0 para 2000 Hz.");
+            break;
         default:
             std::printf("\r\nOpção inválida. Escolha um número do menu.\r\n> ");
             std::fflush(stdout);
             break;
     }
+}
+
+void tratar_teste_buzzer(unsigned long valor) {
+    if (tela_atual == TelaTerminal::TesteBuzzerFrequencia) {
+        if (valor == 0) valor = TESTE_BUZZER_FREQUENCIA_PADRAO_HZ;
+        if (valor < TESTE_BUZZER_FREQUENCIA_MIN_HZ || valor > TESTE_BUZZER_FREQUENCIA_MAX_HZ) {
+            imprimir_prompt("Frequência inválida. Digite de 200 a 5000 Hz, ou 0 para o padrão.");
+            return;
+        }
+        frequencia_teste_buzzer_hz = static_cast<uint32_t>(valor);
+        tela_atual = TelaTerminal::TesteBuzzerDuracao;
+        imprimir_prompt("Duração do tom em ms: 100 a 10000. Digite 0 para 2000 ms.");
+        return;
+    }
+    if (valor == 0) valor = TESTE_BUZZER_DURACAO_PADRAO_MS;
+    if (valor < TESTE_BUZZER_DURACAO_MIN_MS || valor > TESTE_BUZZER_DURACAO_MAX_MS) {
+        imprimir_prompt("Duração inválida. Digite de 100 a 10000 ms, ou 0 para o padrão.");
+        return;
+    }
+    const auto erro = servico_sinalizacao_testar_buzzer(
+        frequencia_teste_buzzer_hz, static_cast<uint32_t>(valor));
+    if (erro == ESP_OK)
+        std::printf("\r\n[OK] Tom de %lu Hz por %lu ms solicitado.\r\n",
+                    static_cast<unsigned long>(frequencia_teste_buzzer_hz), valor);
+    else
+        std::printf("\r\n[ERRO] Teste do buzzer indisponível: %s.\r\n", esp_err_to_name(erro));
+    tela_atual = TelaTerminal::Principal;
+    mostrar_menu_principal();
 }
 
 void tratar_controle_veiculo(unsigned long opcao) {
@@ -756,7 +803,9 @@ void voltar_uma_tela() {
                tela_atual == TelaTerminal::Operacao ||
                tela_atual == TelaTerminal::Sensores ||
                tela_atual == TelaTerminal::Intervalos ||
-               tela_atual == TelaTerminal::Wifi) {
+               tela_atual == TelaTerminal::Wifi ||
+               tela_atual == TelaTerminal::TesteBuzzerFrequencia ||
+               tela_atual == TelaTerminal::TesteBuzzerDuracao) {
         tela_atual = TelaTerminal::Principal;
         mostrar_menu_principal();
     }
@@ -773,6 +822,8 @@ constexpr RotaTerminal ROTAS_TERMINAL[] = {
     {TelaTerminal::Operacao, terminal_operacao::tratar_opcao},
     {TelaTerminal::Intervalos, tratar_menu_intervalos},
     {TelaTerminal::EscolherIntervalo, tratar_escolha_intervalo},
+    {TelaTerminal::TesteBuzzerFrequencia, tratar_teste_buzzer},
+    {TelaTerminal::TesteBuzzerDuracao, tratar_teste_buzzer},
 };
 
 bool despachar_opcao(TelaTerminal tela, unsigned long opcao) {

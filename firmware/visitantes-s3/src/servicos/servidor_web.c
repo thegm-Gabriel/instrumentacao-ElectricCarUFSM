@@ -17,6 +17,8 @@
 #include "servicos/painel_web.h"
 
 static const char *TAG = "web_visitantes";
+static httpd_handle_t servidor_http;
+static bool servidor_http_pronto;
 
 static esp_err_t responder_painel(httpd_req_t *requisicao)
 {
@@ -52,7 +54,7 @@ static esp_err_t responder_telemetria(httpd_req_t *requisicao)
     if (eletrica_disponivel) {
         snprintf(tensao, sizeof(tensao), "%u", (unsigned)dados.tensao_pacote_mv);
         snprintf(corrente, sizeof(corrente), "%d", dados.corrente_centesimos_a);
-        snprintf(potencia, sizeof(potencia), "%d", dados.potencia_w);
+        snprintf(potencia, sizeof(potencia), "%.2f", dados.potencia_w);
     }
     if (dados.valido) {
         snprintf(acelerador, sizeof(acelerador), "%u", (unsigned)dados.acelerador_decimos_percentual);
@@ -175,15 +177,22 @@ static esp_err_t redirecionar_portal_cativo(httpd_req_t *requisicao,
 
 esp_err_t servidor_web_iniciar(void)
 {
-    httpd_handle_t servidor = NULL;
+    if (servidor_http_pronto) return ESP_OK;
+    if (servidor_http) {
+        const esp_err_t erro = httpd_stop(servidor_http);
+        if (erro != ESP_OK) return erro;
+        servidor_http = NULL;
+    }
+
     httpd_config_t configuracao = HTTPD_DEFAULT_CONFIG();
     configuracao.server_port = PORTA_HTTP;
     configuracao.stack_size = 8192;
     configuracao.lru_purge_enable = true;
-    esp_err_t erro = httpd_start(&servidor, &configuracao);
+    esp_err_t erro = httpd_start(&servidor_http, &configuracao);
     if (erro != ESP_OK) {
         return erro;
     }
+    const httpd_handle_t servidor = servidor_http;
     const httpd_uri_t rota_painel = {
         .uri = "/", .method = HTTP_GET, .handler = responder_painel,
     };
@@ -199,9 +208,8 @@ esp_err_t servidor_web_iniciar(void)
         erro = httpd_register_uri_handler(servidor, &rota_api);
     }
     if (erro != ESP_OK) {
-        httpd_stop(servidor);
-        ESP_LOGE(TAG, "Inicialização web incompleta; servidor encerrado: %s",
-                 esp_err_to_name(erro));
+        ESP_LOGE(TAG, "Inicialização web incompleta: %s", esp_err_to_name(erro));
+        if (httpd_stop(servidor) == ESP_OK) servidor_http = NULL;
         return erro;
     }
     const int soquete_dns = criar_soquete_dns();
@@ -211,6 +219,7 @@ esp_err_t servidor_web_iniciar(void)
         close(soquete_dns);
         ESP_LOGW(TAG, "Sem memória para DNS; acesso HTTP por IP mantido");
     }
+    servidor_http_pronto = true;
     ESP_LOGI(TAG, "Painel de visitantes em http://%s", IP_PAINEL);
     return ESP_OK;
 }

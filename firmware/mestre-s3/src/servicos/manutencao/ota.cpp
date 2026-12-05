@@ -1,15 +1,18 @@
 // Orquestra descoberta, autorização e execução das atualizações OTA.
 #include "nucleo/configuracao/tarefas.h"
+#include "nucleo/memoria.h"
 #include "servicos/manutencao/supervisao.h"
 #include "servicos/manutencao/ota.h"
 #include "servicos/veiculo/controle.h"
 
+#include <algorithm>
 #include <atomic>
 #include <initializer_list>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 #include "cJSON.h"
 #include "esp_app_desc.h"
@@ -66,7 +69,7 @@ EventGroupHandle_t eventos_ota = nullptr;
 SemaphoreHandle_t mutex_estado = nullptr;
 TaskHandle_t tarefa_ota_handle = nullptr;
 SituacaoOta situacao{};
-ManifestoOta manifesto_disponivel{};
+ManifestoOta* manifesto_disponivel = nullptr;
 AlvoOta alvo_autorizado = AlvoOta::Nenhum;
 RespostaHttp* resposta_http = nullptr;
 std::atomic<bool> iniciado{false};
@@ -178,7 +181,7 @@ bool autorizar_finalizacao() {
 
 // Chamado com mutex_estado adquirido.
 void descartar_oferta_ota() {
-    manifesto_disponivel = {};
+    *manifesto_disponivel = {};
     alvo_autorizado = AlvoOta::Nenhum;
     prazo_autorizacao_ms = 0;
     situacao.versao_disponivel[0] = '\0';
@@ -194,6 +197,14 @@ void descartar_oferta_ota() {
         }
     }
     cancelamento_em_andamento = false;
+}
+
+// Chamado com mutex_estado adquirido.
+void adiar_ota_sem_rede(esp_err_t erro) {
+    descartar_oferta_ota();
+    situacao.estado = EstadoServicoOta::RedeIndisponivel;
+    situacao.progresso = {};
+    situacao.ultimo_erro = erro;
 }
 
 void concluir_cancelamento(AlvoOta alvo) {
@@ -374,6 +385,17 @@ bool satelite_em_observacao(uint32_t capacidades) {
     return (capacidades & mascara) == mascara;
 }
 
+void atualizar_etapa_satelite(SituacaoOtaSatelite& estado, uint32_t capacidades) {
+    estado.acompanhando_validacao = true;
+    estado.progresso_etapa_conhecido = (capacidades & CAPACIDADE_SATELITE_OTA_PROGRESSO) != 0;
+    estado.estado = estado.progresso_etapa_conhecido && (capacidades & ESTADO_SATELITE_OTA_VALIDANDO)
+        ? EstadoOtaSatelite::Validando : EstadoOtaSatelite::EmObservacao;
+    const uint32_t percentual =
+        (capacidades >> SATELITE_OTA_PROGRESSO_DESLOCAMENTO) & SATELITE_OTA_PROGRESSO_MASCARA;
+    estado.progresso.percentual_decimos =
+        estado.progresso_etapa_conhecido ? std::min<uint32_t>(percentual, 100u) * 10u : 0u;
+}
+
 SituacaoOtaSatelite avaliar_satelite(const EstatisticasLinkTelemetria& link,
                                      const FirmwareManifestoOta& firmware) {
     SituacaoOtaSatelite resultado{};
@@ -392,9 +414,8 @@ SituacaoOtaSatelite avaliar_satelite(const EstatisticasLinkTelemetria& link,
         resultado.estado = EstadoOtaSatelite::NaoSuportado;
         return resultado;
     }
-    resultado.acompanhando_validacao = satelite_em_observacao(link.capacidades);
-    if (resultado.acompanhando_validacao) {
-        resultado.estado = EstadoOtaSatelite::EmObservacao;
+    if (satelite_em_observacao(link.capacidades)) {
+        atualizar_etapa_satelite(resultado, link.capacidades);
     } else if (firmware.versao[0] != '\0') {
         resultado.estado = versao_mais_nova(firmware.versao, resultado.versao_atual)
             ? EstadoOtaSatelite::AguardandoAutorizacao : EstadoOtaSatelite::Atualizado;
@@ -425,6 +446,7 @@ void reconciliar_satelite(SituacaoOtaSatelite& atual, const EstatisticasLinkTele
     if (avaliado.versao_atual[0] == '\0') {
         if (atual.acompanhando_validacao) {
             atual.estado = EstadoOtaSatelite::Indisponivel;
+            atual.progresso.percentual_decimos = 0;
         } else if (atualizar_oferta && estado_satelite_reconciliavel(atual.estado)) {
             atual = avaliado;
         }
@@ -443,8 +465,7 @@ void reconciliar_satelite(SituacaoOtaSatelite& atual, const EstatisticasLinkTele
 
     if (avaliado.acompanhando_validacao) {
         if (std::strcmp(atual.versao_atual, avaliado.versao_atual) != 0) atual = avaliado;
-        atual.acompanhando_validacao = true;
-        atual.estado = EstadoOtaSatelite::EmObservacao;
+        atualizar_etapa_satelite(atual, link.capacidades);
         return;
     }
 
@@ -455,6 +476,7 @@ void reconciliar_satelite(SituacaoOtaSatelite& atual, const EstatisticasLinkTele
         atual.ultimo_erro = ESP_OK;
         std::strcpy(atual.versao_atual, avaliado.versao_atual);
         if (atual.estado == EstadoOtaSatelite::Concluido) {
+            atual.progresso.percentual_decimos = 1000;
             ++situacao.conclusoes;
             situacao.ultimo_alvo_concluido = alvo;
         }
@@ -479,18 +501,18 @@ void reconciliar_satelites_com_enlace_atual() {
     const bool atualizar_ofertas =
         (situacao.estado == EstadoServicoOta::Atualizado ||
          situacao.estado == EstadoServicoOta::AguardandoAutorizacao) &&
-        manifesto_disponivel.equipe.versao[0] != '\0' &&
-        manifesto_disponivel.visitantes.versao[0] != '\0' &&
+        manifesto_disponivel->equipe.versao[0] != '\0' &&
+        manifesto_disponivel->visitantes.versao[0] != '\0' &&
         alvo_autorizado == AlvoOta::Nenhum &&
         fase_instalacao == FaseInstalacao::Inativa;
 
     // Evita reclassificar um alvo que já foi escolhido pela instalação em curso.
     if (fase_instalacao == FaseInstalacao::Inativa || situacao.alvo_ativo != AlvoOta::Equipe) {
-        reconciliar_satelite(situacao.equipe, equipe, manifesto_disponivel.equipe,
+        reconciliar_satelite(situacao.equipe, equipe, manifesto_disponivel->equipe,
                              AlvoOta::Equipe, atualizar_ofertas);
     }
     if (fase_instalacao == FaseInstalacao::Inativa || situacao.alvo_ativo != AlvoOta::Visitantes) {
-        reconciliar_satelite(situacao.visitantes, visitantes, manifesto_disponivel.visitantes,
+        reconciliar_satelite(situacao.visitantes, visitantes, manifesto_disponivel->visitantes,
                              AlvoOta::Visitantes, atualizar_ofertas);
     }
     if (atualizar_ofertas) {
@@ -514,30 +536,27 @@ esp_err_t verificar_atualizacao() {
     xSemaphoreGive(mutex_estado);
     definir_estado(EstadoServicoOta::AguardandoRede);
     SessaoWifiOta sessao_wifi;
-    esp_err_t erro = sessao_wifi.ativar();
-    if (erro != ESP_OK) {
-        const ResumoWifi wifi = servico_wifi_obter_resumo();
-        if (wifi.sessao_em_andamento &&
-            wifi.finalidade_sessao != FinalidadeSessaoWifi::Ota) {
-            ESP_LOGW(
-                ETIQUETA,
-                "Verificação OTA adiada: Wi-Fi ocupado pela %s",
-                servico_wifi_nome_finalidade_sessao(wifi.finalidade_sessao));
-            return erro;
-        }
-        ESP_LOGE(ETIQUETA,
-                 "Não foi possível verificar atualizações porque o Wi-Fi está desconectado");
-        definir_estado(EstadoServicoOta::Falha, erro);
-        return erro;
-    }
-
-    definir_estado(EstadoServicoOta::Verificando);
-    ESP_LOGI(ETIQUETA, "Verificando se existe uma nova versão do firmware...");
-
     ManifestoOta recebido{};
-    erro = baixar_manifesto(&recebido);
+    bool rede_indisponivel = false;
+    esp_err_t erro = sessao_wifi.ativar();
+    if (erro == ESP_OK) {
+        definir_estado(EstadoServicoOta::Verificando);
+        ESP_LOGI(ETIQUETA, "Verificando se existe uma nova versão do firmware...");
+        erro = baixar_manifesto(&recebido);
+        rede_indisponivel = erro != ESP_OK && !servico_wifi_obter_resumo().conectado;
+    } else {
+        rede_indisponivel = true;
+    }
     if (erro != ESP_OK) {
-        definir_estado(EstadoServicoOta::Falha, erro);
+        if (rede_indisponivel) {
+            xSemaphoreTake(mutex_estado, portMAX_DELAY);
+            adiar_ota_sem_rede(erro);
+            xSemaphoreGive(mutex_estado);
+            ESP_LOGW(ETIQUETA, "Verificação OTA adiada: Wi-Fi indisponível (%s)",
+                     esp_err_to_name(erro));
+        } else {
+            definir_estado(EstadoServicoOta::Falha, erro);
+        }
         return erro;
     }
 
@@ -553,7 +572,7 @@ esp_err_t verificar_atualizacao() {
         equipe.estado == EstadoOtaSatelite::AguardandoAutorizacao ||
         visitantes.estado == EstadoOtaSatelite::AguardandoAutorizacao;
     xSemaphoreTake(mutex_estado, portMAX_DELAY);
-    manifesto_disponivel = recebido;
+    *manifesto_disponivel = recebido;
     if (!situacao.equipe.acompanhando_validacao) situacao.equipe = equipe;
     if (!situacao.visitantes.acompanhando_validacao) situacao.visitantes = visitantes;
     if (mestre_pendente) {
@@ -716,7 +735,7 @@ esp_err_t executar_atualizacao_satelite(
     const SituacaoOtaSatelite pre_validacao = avaliar_satelite(
         servico_telemetria_obter_estatisticas_link(satelite), firmware);
     if (pre_validacao.estado == EstadoOtaSatelite::Atualizado ||
-        (pre_validacao.estado == EstadoOtaSatelite::EmObservacao &&
+        (pre_validacao.acompanhando_validacao &&
          !versao_mais_nova(firmware.versao, pre_validacao.versao_atual))) {
         xSemaphoreTake(mutex_estado, portMAX_DELAY);
         SituacaoOtaSatelite* estado = alvo == AlvoOta::Equipe
@@ -775,7 +794,7 @@ esp_err_t executar_atualizacao_satelite(
             ? OTA_SATELITE_TAMANHO_MAXIMO_CARGA
             : OTA_SATELITE_TAMANHO_CARGA_COMPATIVEL;
     transferencia.tempo_limite_http_ms = configuracao::TEMPO_LIMITE_HTTP_MS;
-    servico_telemetria_definir_ota_satelite_ativa(true);
+    servico_telemetria_definir_ota_satelite_ativa(transferencia.destino, true);
     bool finalizacao_incerta = false;
     esp_err_t erro = cancelamento_foi_solicitado()
                          ? ESP_ERR_INVALID_STATE
@@ -783,7 +802,7 @@ esp_err_t executar_atualizacao_satelite(
                                transferencia, atualizar_progresso_satelite,
                                cancelamento_foi_solicitado, autorizar_finalizacao,
                                finalizacao_incerta);
-    servico_telemetria_definir_ota_satelite_ativa(false);
+    servico_telemetria_definir_ota_satelite_ativa(transferencia.destino, false);
     registrar_memoria_ota("fim da transferência ao satélite");
 
     if (erro != ESP_OK && cancelamento_foi_solicitado()) {
@@ -821,9 +840,8 @@ esp_err_t executar_atualizacao_satelite(
     estado->acompanhando_validacao = false;
     if (erro == ESP_OK) {
         std::strncpy(estado->versao_atual, firmware.versao, sizeof(estado->versao_atual) - 1);
-        estado->acompanhando_validacao = satelite_em_observacao(capacidades);
-        if (estado->acompanhando_validacao) {
-            estado->estado = EstadoOtaSatelite::EmObservacao;
+        if (satelite_em_observacao(capacidades)) {
+            atualizar_etapa_satelite(*estado, capacidades);
         } else if ((capacidades & CAPACIDADE_SATELITE_OTA_ESTADO_BOOT) != 0) {
             estado->estado = EstadoOtaSatelite::Concluido;
             ++situacao.conclusoes;
@@ -901,7 +919,7 @@ void executar_atualizacao_autorizada() {
                  "A instalação não foi iniciada porque não existe atualização pendente");
         return;
     }
-    manifesto = manifesto_disponivel;
+    manifesto = *manifesto_disponivel;
     const bool atualizar_mestre = situacao.versao_disponivel[0] != '\0';
     const bool atualizar_equipe =
         situacao.equipe.estado == EstadoOtaSatelite::AguardandoAutorizacao;
@@ -929,10 +947,7 @@ void executar_atualizacao_autorizada() {
         } else if (wifi_ocupado) {
             situacao.estado = EstadoServicoOta::AguardandoAutorizacao;
         } else {
-            situacao.estado = EstadoServicoOta::Falha;
-            situacao.ultimo_erro = erro_wifi;
-            prazo_autorizacao_ms = 0;
-            ++situacao.falhas;
+            adiar_ota_sem_rede(erro_wifi);
         }
         xSemaphoreGive(mutex_estado);
         if (cancelada) {
@@ -940,7 +955,7 @@ void executar_atualizacao_autorizada() {
         } else if (wifi_ocupado) {
             ESP_LOGW(ETIQUETA, "Wi-Fi ocupado. A oferta OTA continua disponível até o prazo original");
         } else {
-            ESP_LOGE(ETIQUETA, "A atualização não começou porque o Wi-Fi está indisponível: %s",
+            ESP_LOGW(ETIQUETA, "Instalação OTA adiada: Wi-Fi indisponível (%s)",
                      esp_err_to_name(erro_wifi));
         }
         return;
@@ -1047,7 +1062,15 @@ esp_err_t servico_ota_iniciar() {
                 1, sizeof(RespostaHttp), MALLOC_CAP_8BIT));
         }
     }
-    if (resposta_http == nullptr) {
+    if (manifesto_disponivel == nullptr) {
+        void* dados = memoria::alocar_dados(1, sizeof(ManifestoOta));
+        if (dados != nullptr) manifesto_disponivel = new (dados) ManifestoOta{};
+    }
+    if (resposta_http == nullptr || manifesto_disponivel == nullptr) {
+        heap_caps_free(resposta_http);
+        heap_caps_free(manifesto_disponivel);
+        resposta_http = nullptr;
+        manifesto_disponivel = nullptr;
         vEventGroupDelete(eventos_ota);
         eventos_ota = nullptr;
         vSemaphoreDelete(mutex_estado);
@@ -1059,7 +1082,7 @@ esp_err_t servico_ota_iniciar() {
                                       BIT_OFERTA_ALTERADA | BIT_INTERVALO_ALTERADO);
     xSemaphoreTake(mutex_estado, portMAX_DELAY);
     situacao = {};
-    manifesto_disponivel = {};
+    *manifesto_disponivel = {};
     alvo_autorizado = AlvoOta::Nenhum;
     prazo_autorizacao_ms = 0;
     situacao.estado = EstadoServicoOta::AguardandoRede;
@@ -1076,7 +1099,9 @@ esp_err_t servico_ota_iniciar() {
         vSemaphoreDelete(mutex_estado);
         mutex_estado = nullptr;
         heap_caps_free(resposta_http);
+        heap_caps_free(manifesto_disponivel);
         resposta_http = nullptr;
+        manifesto_disponivel = nullptr;
         situacao = {};
         situacao.estado = EstadoServicoOta::Falha;
         situacao.ultimo_erro = ESP_ERR_NO_MEM;
@@ -1162,6 +1187,7 @@ esp_err_t servico_ota_autorizar_atualizacao_todos() {
                estado == EstadoOtaSatelite::AguardandoAutorizacao ||
                estado == EstadoOtaSatelite::Concluido ||
                estado == EstadoOtaSatelite::EmObservacao ||
+               estado == EstadoOtaSatelite::Validando ||
                estado == EstadoOtaSatelite::Retornou;
     };
     const bool algum_pendente = situacao.versao_disponivel[0] != '\0' ||
@@ -1311,6 +1337,7 @@ const char* servico_ota_nome_estado(EstadoServicoOta estado) {
         case EstadoServicoOta::Aplicado: return "aplicado";
         case EstadoServicoOta::Cancelado: return "cancelado";
         case EstadoServicoOta::Falha: return "falha";
+        case EstadoServicoOta::RedeIndisponivel: return "adiada: Wi-Fi indisponível";
     }
     return "desconhecido";
 }
@@ -1328,6 +1355,7 @@ const char* servico_ota_nome_estado_satelite(EstadoOtaSatelite estado) {
         case EstadoOtaSatelite::Cancelado: return "cancelado";
         case EstadoOtaSatelite::Falha: return "falha";
         case EstadoOtaSatelite::EmObservacao: return "em observação";
+        case EstadoOtaSatelite::Validando: return "validando firmware";
         case EstadoOtaSatelite::Retornou: return "versão em execução";
         case EstadoOtaSatelite::Revertido: return "voltou à versão anterior";
     }

@@ -1,10 +1,12 @@
 // Consolida saúde, falhas e um retrato neutro dos subsistemas.
+#include "nucleo/configuracao/tracao.h"
 #include "nucleo/configuracao/tarefas.h"
+#include "nucleo/memoria.h"
 #include "nucleo/configuracao/diagnostico.h"
-#include "nucleo/configuracao/veiculo.h"
 #include "servicos/manutencao/diagnostico.h"
 
 #include <cstring>
+#include <new>
 #include <cstdio>
 #include <algorithm>
 
@@ -24,6 +26,7 @@
 #include "servicos/veiculo/controle.h"
 #include "servicos/manutencao/ota.h"
 #include "servicos/manutencao/supervisao.h"
+#include "servicos/veiculo/telemetria_veiculo.h"
 #include "servicos/comunicacao/telemetria_uart.h"
 #include "servicos/comunicacao/wifi_sessoes.h"
 
@@ -68,13 +71,16 @@ MemoriaEstadoSaude memoria_saude{};
 ResumoSaudeSistema resumo_publicado{};
 portMUX_TYPE trava_diagnostico = portMUX_INITIALIZER_UNLOCKED;
 TaskHandle_t tarefa_diagnostico = nullptr;
-DiagnosticoTarefas tarefas_publicadas{};
+struct DadosTarefas {
+    DiagnosticoTarefas publicadas{};
+    DiagnosticoTarefas coleta{};
+    TaskStatus_t estados[MAXIMO_TAREFAS_DIAGNOSTICO]{};
+    uint64_t cpu_anterior[MAXIMO_TAREFAS_DIAGNOSTICO]{};
+    uint32_t ids_anteriores[MAXIMO_TAREFAS_DIAGNOSTICO]{};
+    uint64_t total_cpu_anterior = 0;
+};
+DadosTarefas* dados_tarefas = nullptr;
 ResumoCpuTarefas cpu_publicada{};
-DiagnosticoTarefas tarefas_coleta{};
-TaskStatus_t estados_tarefas[MAXIMO_TAREFAS_DIAGNOSTICO]{};
-uint64_t cpu_anterior[MAXIMO_TAREFAS_DIAGNOSTICO]{};
-uint32_t ids_anteriores[MAXIMO_TAREFAS_DIAGNOSTICO]{};
-uint64_t total_cpu_anterior = 0;
 uint32_t menor_pilha_tarefas = 0;
 char tarefa_menor_pilha[24]{};
 bool pilhas_medidas = false;
@@ -106,18 +112,20 @@ void iniciar_sensor_temperatura() {
 
 void atualizar_tarefas() {
 #if CONFIG_FREERTOS_USE_TRACE_FACILITY
+    if (dados_tarefas == nullptr) return;
+    auto& dados = *dados_tarefas;
     configRUN_TIME_COUNTER_TYPE total = 0;
     const UBaseType_t quantidade = uxTaskGetSystemState(
-        estados_tarefas, MAXIMO_TAREFAS_DIAGNOSTICO, &total);
-    tarefas_coleta = {};
-    tarefas_coleta.coletado_em_ms = esp_timer_get_time() / 1000;
-    tarefas_coleta.valido = quantidade != 0;
-    tarefas_coleta.quantidade = quantidade;
+        dados.estados, MAXIMO_TAREFAS_DIAGNOSTICO, &total);
+    dados.coleta = {};
+    dados.coleta.coletado_em_ms = esp_timer_get_time() / 1000;
+    dados.coleta.valido = quantidade != 0;
+    dados.coleta.quantidade = quantidade;
     uint32_t menor = UINT32_MAX;
     const char* nome_menor = "-";
     for (UBaseType_t i = 0; i < quantidade; ++i) {
-        const auto& origem = estados_tarefas[i];
-        auto& destino = tarefas_coleta.tarefas[i];
+        const auto& origem = dados.estados[i];
+        auto& destino = dados.coleta.tarefas[i];
         std::snprintf(destino.nome, sizeof(destino.nome), "%s", origem.pcTaskName);
         destino.identificador = origem.xTaskNumber;
         destino.prioridade = origem.uxCurrentPriority;
@@ -129,6 +137,8 @@ void atualizar_tarefas() {
             servico_supervisao_atualizar_pilha(ModuloSupervisionado::UartEquipe, destino.pilha_minima_livre_bytes);
         if (std::strcmp(destino.nome, "enlace_visitantes") == 0)
             servico_supervisao_atualizar_pilha(ModuloSupervisionado::UartVisitantes, destino.pilha_minima_livre_bytes);
+        if (std::strcmp(destino.nome, "controle_remoto") == 0)
+            servico_supervisao_atualizar_pilha(ModuloSupervisionado::ControleVeiculo, destino.pilha_minima_livre_bytes);
 #if CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID
         destino.nucleo = origem.xCoreID == tskNO_AFFINITY ? -1 : origem.xCoreID;
 #endif
@@ -145,12 +155,12 @@ void atualizar_tarefas() {
             nome_menor = destino.nome;
         }
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-        if (total_cpu_anterior != 0 && total > total_cpu_anterior) {
+        if (dados.total_cpu_anterior != 0 && total > dados.total_cpu_anterior) {
             for (std::size_t j = 0; j < MAXIMO_TAREFAS_DIAGNOSTICO; ++j) {
-                if (ids_anteriores[j] != destino.identificador ||
-                    origem.ulRunTimeCounter < cpu_anterior[j]) continue;
-                const uint64_t uso = (origem.ulRunTimeCounter - cpu_anterior[j]) * 1000ULL /
-                                     (total - total_cpu_anterior);
+                if (dados.ids_anteriores[j] != destino.identificador ||
+                    origem.ulRunTimeCounter < dados.cpu_anterior[j]) continue;
+                const uint64_t uso = (origem.ulRunTimeCounter - dados.cpu_anterior[j]) * 1000ULL /
+                                     (total - dados.total_cpu_anterior);
                 destino.cpu_decimos = static_cast<uint16_t>(std::min<uint64_t>(uso, 1000));
                 destino.cpu_valida = true;
                 break;
@@ -164,25 +174,25 @@ void atualizar_tarefas() {
                       nome_menor);
         pilhas_medidas = true;
         for (std::size_t i = 0; i < MAXIMO_TAREFAS_DIAGNOSTICO; ++i) {
-            ids_anteriores[i] = i < quantidade ? estados_tarefas[i].xTaskNumber : 0;
+            dados.ids_anteriores[i] = i < quantidade ? dados.estados[i].xTaskNumber : 0;
 #if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
-            cpu_anterior[i] = i < quantidade ? estados_tarefas[i].ulRunTimeCounter : 0;
+            dados.cpu_anterior[i] = i < quantidade ? dados.estados[i].ulRunTimeCounter : 0;
 #endif
         }
-        total_cpu_anterior = total;
+        dados.total_cpu_anterior = total;
     } else {
         // Uma coleta inválida não deve manter um alerta de pilha antigo.
         pilhas_medidas = false;
         menor_pilha_tarefas = 0;
         tarefa_menor_pilha[0] = '\0';
-        total_cpu_anterior = 0;
+        dados.total_cpu_anterior = 0;
     }
     ResumoCpuTarefas cpu{};
     cpu.quantidade = static_cast<uint16_t>(quantidade);
     bool encontrou_idle_0 = false;
     bool encontrou_idle_1 = false;
     for (UBaseType_t i = 0; i < quantidade; ++i) {
-        const auto& tarefa = tarefas_coleta.tarefas[i];
+        const auto& tarefa = dados.coleta.tarefas[i];
         if (!tarefa.cpu_valida) continue;
         if (std::strcmp(tarefa.nome, "IDLE0") == 0) {
             cpu.nucleo_0_decimos = 1000U - std::min<uint16_t>(tarefa.cpu_decimos, 1000U);
@@ -195,10 +205,10 @@ void atualizar_tarefas() {
             std::memcpy(cpu.tarefa_pico, tarefa.nome, sizeof(cpu.tarefa_pico));
         }
     }
-    cpu.valido = tarefas_coleta.valido && encontrou_idle_0 && encontrou_idle_1;
+    cpu.valido = dados.coleta.valido && encontrou_idle_0 && encontrou_idle_1;
 
     portENTER_CRITICAL(&trava_diagnostico);
-    tarefas_publicadas = tarefas_coleta;
+    dados.publicadas = dados.coleta;
     cpu_publicada = cpu;
     portEXIT_CRITICAL(&trava_diagnostico);
 #endif
@@ -300,19 +310,20 @@ ResumoSaudeSistema calcular_resumo() {
     resumo.wifi_ativo = wifi.radio_ativo;
     resumo.wifi_conectado = wifi.conectado;
     resumo.wifi_rssi_dbm = wifi.rssi_dbm;
-    const uint32_t limite_confirmacao_ms =
-        servico_telemetria_obter_intervalo_atual() * 3u + 500u;
     resumo.equipe_respondendo =
         link_equipe.respondeu &&
-        link_equipe.idade_ultima_confirmacao_ms <= limite_confirmacao_ms;
+        link_equipe.idade_ultima_confirmacao_ms <=
+            servico_telemetria_obter_intervalo_atual(SateliteTelemetria::Equipe) * 3u + 500u;
     resumo.visitantes_respondendo =
         link_visitantes.respondeu &&
-        link_visitantes.idade_ultima_confirmacao_ms <= limite_confirmacao_ms;
+        link_visitantes.idade_ultima_confirmacao_ms <=
+            servico_telemetria_obter_intervalo_atual(SateliteTelemetria::Visitantes) * 3u + 500u;
     resumo.latencia_equipe_ms = link_equipe.latencia_atual_ms;
     resumo.latencia_visitantes_ms = link_visitantes.latencia_atual_ms;
     resumo.falhas_supervisao = supervisao_telemetria.falhas_detectadas +
                                supervisao_equipe.falhas_detectadas +
-                               supervisao_visitantes.falhas_detectadas;
+                               supervisao_visitantes.falhas_detectadas +
+                               servico_supervisao_obter_estado(ModuloSupervisionado::ControleVeiculo).falhas_detectadas;
 
     const int64_t instante_ms = esp_timer_get_time() / 1000;
     uint32_t causas = CausaSaudeNenhuma;
@@ -554,7 +565,8 @@ void tarefa_atualizacao(void*) {
 void servico_diagnostico_obter_tarefas(DiagnosticoTarefas* destino) {
     if (destino == nullptr) return;
     portENTER_CRITICAL(&trava_diagnostico);
-    *destino = tarefas_publicadas;
+    if (dados_tarefas != nullptr) *destino = dados_tarefas->publicadas;
+    else *destino = {};
     portEXIT_CRITICAL(&trava_diagnostico);
 }
 
@@ -562,12 +574,15 @@ PaginaDiagnosticoTarefas servico_diagnostico_obter_pagina_tarefas(
     std::size_t inicio, DiagnosticoTarefa* destino, std::size_t limite) {
     portENTER_CRITICAL(&trava_diagnostico);
     PaginaDiagnosticoTarefas pagina{};
-    pagina.valido = tarefas_publicadas.valido;
-    pagina.total = tarefas_publicadas.quantidade;
-    pagina.coletado_em_ms = tarefas_publicadas.coletado_em_ms;
-    if (pagina.valido && destino != nullptr && inicio < pagina.total) {
-        pagina.quantidade = std::min(limite, pagina.total - inicio);
-        std::copy_n(tarefas_publicadas.tarefas + inicio, pagina.quantidade, destino);
+    if (dados_tarefas != nullptr) {
+        const auto& publicadas = dados_tarefas->publicadas;
+        pagina.valido = publicadas.valido;
+        pagina.total = publicadas.quantidade;
+        pagina.coletado_em_ms = publicadas.coletado_em_ms;
+        if (pagina.valido && destino != nullptr && inicio < pagina.total) {
+            pagina.quantidade = std::min(limite, pagina.total - inicio);
+            std::copy_n(publicadas.tarefas + inicio, pagina.quantidade, destino);
+        }
     }
     portEXIT_CRITICAL(&trava_diagnostico);
     return pagina;
@@ -582,6 +597,19 @@ ResumoCpuTarefas servico_diagnostico_obter_cpu() {
 
 esp_err_t servico_diagnostico_iniciar() {
     if (tarefa_diagnostico != nullptr) return ESP_OK;
+#if CONFIG_FREERTOS_USE_TRACE_FACILITY
+    if (dados_tarefas == nullptr) {
+        void* memoria_tarefas = memoria::alocar_dados(1, sizeof(DadosTarefas));
+        if (memoria_tarefas != nullptr) {
+            auto* dados = new (memoria_tarefas) DadosTarefas{};
+            portENTER_CRITICAL(&trava_diagnostico);
+            dados_tarefas = dados;
+            portEXIT_CRITICAL(&trava_diagnostico);
+        } else {
+            ESP_LOGW(ETIQUETA, "Diagnóstico detalhado de tarefas sem buffer de memória");
+        }
+    }
+#endif
     // O sensor interno é complementar e não impede o monitoramento restante.
     iniciar_sensor_temperatura();
     const ResumoSaudeSistema inicial = calcular_resumo();
@@ -653,7 +681,7 @@ ResumoSaudeSistema servico_diagnostico_obter_resumo() {
 RetratoDiagnosticoSistema servico_diagnostico_obter_retrato() {
     RetratoDiagnosticoSistema retrato{};
     retrato.coletado_em_ms = static_cast<uint64_t>(esp_timer_get_time() / 1000);
-    retrato.telemetria_atual = servico_telemetria_obter_ultima_amostra_validada();
+    (void)telemetria_veiculo::obter_ultima(retrato.telemetria_atual);
     const EstatisticasTelemetria telemetria =
         servico_telemetria_obter_estatisticas();
     retrato.telemetria.ultima_sequencia = telemetria.ultima_sequencia;
@@ -664,7 +692,8 @@ RetratoDiagnosticoSistema servico_diagnostico_obter_retrato() {
     retrato.saude = servico_diagnostico_obter_resumo();
     const EstatisticasI2c i2c = gerenciador_i2c_obter_estatisticas();
     retrato.i2c = {i2c.operacoes_ok, i2c.erros, i2c.sondagens_ok,
-                   i2c.enderecos_ausentes, i2c.ultimo_erro};
+                   i2c.enderecos_ausentes, i2c.ultimo_erro,
+                   i2c.esperas_expiradas, i2c.timeouts_transferencia};
 
     const auto copiar_supervisao = [](const EstadoModuloSupervisionado& origem) {
         return DiagnosticoSupervisao{origem.idade_ultimo_pulso_ms,
